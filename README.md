@@ -1,11 +1,14 @@
-# HyprCapture
+# NiriCapture
+
+> [!NOTE]
+> NiriCapture is a fork of [HyprCapture](https://github.com/gfhdhytghd/HyprCapture) for the niri compositor. The original project and its authors (gfhdhytghd and HyprCapture contributors) are credited here. The Hyprland plugin is disabled in the niri build. The original HyprCapture documentation below is retained for attribution and does not yet describe the niri port.
 
 > [!IMPORTANT]
 > `master` targets the latest official Hyprland release, currently v0.57.2 (`hyprwm/Hyprland` `11cbc6c5`); `flake.lock` pins that release.
 > For Hyprland's development `main`, use the `hyprland-master` branch.
 > The compositor and plugin must come from the same Hyprland revision; the plugin refuses to load when its headers do not match the running compositor.
 
-HyprCapture is a Hyprland-only screenshot tool split into a compositor plugin and a Qt layer-shell helper. The plugin captures frozen compositor artifacts and launches the helper; the helper provides the selection overlay, output rendering, clipboard integration, and result thumbnail.
+The original HyprCapture is a Hyprland-only screenshot tool split into a compositor plugin and a Qt layer-shell helper. The plugin captures frozen compositor artifacts and launches the helper; the helper provides the selection overlay, output rendering, clipboard integration, and result thumbnail.
 
 All Hyprland configuration examples in this document use the Lua config API available in Hyprland 0.56 and later.
 

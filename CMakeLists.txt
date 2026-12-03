@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.19)
-project(HyprCapture VERSION "0.7.0")
+project(NiriCapture VERSION "0.7.0")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-option(BUILD_TESTING "Build the optional HyprCapture test suite" OFF)
+option(BUILD_TESTING "Build the optional NiriCapture test suite" OFF)
+option(NIRICAPTURE_BUILD_PLUGIN "Build the Hyprland compositor plugin" ON)
 include(CTest)
 include(GNUInstallDirs)
 
@@ -121,6 +122,7 @@ foreach(HYPRLAND_INCLUDE_DIR IN LISTS HYPRLAND_INCLUDE_DIRS)
 endforeach()
 list(REMOVE_DUPLICATES HYPRLAND_DERIVED_INCLUDE_DIRS)
 
+if(NIRICAPTURE_BUILD_PLUGIN)
 add_library(hyprcapture SHARED
   src/plugin/audio_session.cpp
   src/plugin/main.cpp
@@ -151,6 +153,7 @@ target_link_directories(hyprcapture PRIVATE ${HYPR_DEPS_LIBRARY_DIRS} ${LUA_LIBR
 target_link_libraries(hyprcapture PRIVATE ${HYPR_DEPS_LIBRARIES} ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
 target_link_libraries(hyprcapture PRIVATE PkgConfig::FFMPEG_MUX)
 target_link_options(hyprcapture PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+endif()
 
 add_executable(hyprcapture-ui
   src/audio/helper.cpp
@@ -236,11 +239,13 @@ if(BUILD_TESTING)
   add_executable(hyprcapture-config-reload-test tests/config_reload_test.cpp)
   target_include_directories(hyprcapture-config-reload-test PRIVATE src)
   add_test(NAME config-reload COMMAND hyprcapture-config-reload-test)
-  add_executable(hyprcapture-offscreen-render-scope-test tests/offscreen_render_scope_test.cpp)
-  target_include_directories(hyprcapture-offscreen-render-scope-test PRIVATE src ${HYPR_DEPS_INCLUDE_DIRS})
-  target_link_directories(hyprcapture-offscreen-render-scope-test PRIVATE ${HYPR_DEPS_LIBRARY_DIRS})
-  target_link_libraries(hyprcapture-offscreen-render-scope-test PRIVATE hyprutils)
-  add_test(NAME offscreen-render-scope COMMAND hyprcapture-offscreen-render-scope-test)
+  if(NIRICAPTURE_BUILD_PLUGIN)
+    add_executable(hyprcapture-offscreen-render-scope-test tests/offscreen_render_scope_test.cpp)
+    target_include_directories(hyprcapture-offscreen-render-scope-test PRIVATE src ${HYPR_DEPS_INCLUDE_DIRS})
+    target_link_directories(hyprcapture-offscreen-render-scope-test PRIVATE ${HYPR_DEPS_LIBRARY_DIRS})
+    target_link_libraries(hyprcapture-offscreen-render-scope-test PRIVATE hyprutils)
+    add_test(NAME offscreen-render-scope COMMAND hyprcapture-offscreen-render-scope-test)
+  endif()
   add_executable(hyprcapture-session-lock-test tests/session_lock_test.cpp)
   target_include_directories(hyprcapture-session-lock-test PRIVATE src)
   add_test(NAME session-lock COMMAND hyprcapture-session-lock-test)
@@ -434,12 +439,14 @@ if(BUILD_TESTING)
   add_test(NAME hyprcapture-supervised-process-test COMMAND hyprcapture-supervised-process-test)
   set_tests_properties(hyprcapture-supervised-process-test PROPERTIES TIMEOUT 10)
 
-  add_executable(hyprcapture-capture-options-test tests/capture_options_test.cpp src/shared/config.cpp src/shared/protocol.cpp)
-  target_include_directories(hyprcapture-capture-options-test PRIVATE src ${LUA_INCLUDE_DIRS})
-  target_link_directories(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARY_DIRS})
-  target_link_libraries(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
-  target_compile_options(hyprcapture-capture-options-test PRIVATE -UNDEBUG)
-  add_test(NAME capture-options COMMAND hyprcapture-capture-options-test)
+  if(NIRICAPTURE_BUILD_PLUGIN)
+    add_executable(hyprcapture-capture-options-test tests/capture_options_test.cpp src/shared/config.cpp src/shared/protocol.cpp)
+    target_include_directories(hyprcapture-capture-options-test PRIVATE src ${LUA_INCLUDE_DIRS})
+    target_link_directories(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARY_DIRS})
+    target_link_libraries(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
+    target_compile_options(hyprcapture-capture-options-test PRIVATE -UNDEBUG)
+    add_test(NAME capture-options COMMAND hyprcapture-capture-options-test)
+  endif()
 
   add_executable(hyprcapture-save-action-test tests/save_action_test.cpp src/ui/capture_output.cpp
     src/ui/result_thumbnail.cpp src/ui/screenshot_notification.cpp src/ui/i18n.cpp src/shared/config.cpp)
@@ -642,7 +649,9 @@ if(BUILD_TESTING)
 
 endif()
 
+if(NIRICAPTURE_BUILD_PLUGIN)
 install(TARGETS hyprcapture LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 install(TARGETS hyprcapture-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY resources/licenses/ DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/hyprcapture)
 
