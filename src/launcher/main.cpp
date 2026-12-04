@@ -1,0 +1,772 @@
+// NiriCapture niri launcher.
+//
+// Freezes the focused output with zwlr_screencopy_manager_v1, writes a
+// top-down RGBA8888 artifact and a session file for the Qt UI, then starts
+// hyprcapture-ui and waits for it. No daemon and no Hyprland dependency.
+
+#include "shared/config.hpp"
+#include "shared/protocol.hpp"
+#include "wlr-screencopy-client.h"
+
+#include <nlohmann/json.hpp>
+#include <wayland-client.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/memfd.h>
+#include <memory>
+#include <poll.h>
+#include <spawn.h>
+#include <string>
+#include <string_view>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+extern char** environ;
+
+namespace {
+
+constexpr int           kCaptureTimeoutMs = 5000;
+constexpr std::uint32_t kShmFormatArgb8888 = 0;
+constexpr std::uint32_t kShmFormatXrgb8888 = 1;
+
+struct Options {
+    std::string mode = "fullscreen";
+    std::string ui;
+    bool        keep = false;
+    bool        help = false;
+};
+
+struct OutputInfo {
+    wl_output*       proxy = nullptr;
+    std::uint32_t    globalName = 0;
+    std::uint32_t    version = 0;
+    std::string      name;
+};
+
+struct Globals {
+    wl_display*                          display = nullptr;
+    wl_registry*                         registry = nullptr;
+    wl_shm*                              shm = nullptr;
+    zwlr_screencopy_manager_v1*          manager = nullptr;
+    std::uint32_t                        managerVersion = 0;
+    std::vector<std::unique_ptr<OutputInfo>> outputs;
+};
+
+struct FrameState {
+    wl_shm*                    shm = nullptr;
+    zwlr_screencopy_manager_v1* manager = nullptr;
+    zwlr_screencopy_frame_v1*  frame = nullptr;
+    wl_buffer*                 buffer = nullptr;
+    wl_shm_pool*               pool = nullptr;
+    void*                      data = MAP_FAILED;
+    std::size_t                size = 0;
+    int                        fd = -1;
+    std::uint32_t              format = 0;
+    std::uint32_t              width = 0;
+    std::uint32_t              height = 0;
+    std::uint32_t              stride = 0;
+    bool                       haveBufferInfo = false;
+    bool                       copyRequested = false;
+    bool                       yInvert = false;
+    bool                       ready = false;
+    bool                       failed = false;
+    bool                       managerV3 = false;
+    std::string                error;
+};
+
+void outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
+void outputMode(void*, wl_output*, std::uint32_t, int32_t, int32_t, int32_t) {}
+void outputDone(void*, wl_output*) {}
+void outputScale(void*, wl_output*, int32_t) {}
+
+void outputName(void* data, wl_output*, const char* name) {
+    auto* output = static_cast<OutputInfo*>(data);
+    output->name = name ? name : "";
+}
+
+void outputDescription(void*, wl_output*, const char*) {}
+
+const wl_output_listener kOutputListener = {
+    outputGeometry,
+    outputMode,
+    outputDone,
+    outputScale,
+    outputName,
+    outputDescription,
+};
+
+void registryGlobal(void* data, wl_registry* registry, std::uint32_t name, const char* interface, std::uint32_t version) {
+    auto* globals = static_cast<Globals*>(data);
+    if (std::strcmp(interface, wl_shm_interface.name) == 0) {
+        globals->shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    } else if (std::strcmp(interface, wl_output_interface.name) == 0) {
+        auto output = std::make_unique<OutputInfo>();
+        output->globalName = name;
+        output->version = std::min<std::uint32_t>(version, 4);
+        output->proxy = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, output->version));
+        if (output->proxy)
+            wl_output_add_listener(output->proxy, &kOutputListener, output.get());
+        globals->outputs.push_back(std::move(output));
+    } else if (std::strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0) {
+        globals->managerVersion = std::min<std::uint32_t>(version, 3);
+        globals->manager = static_cast<zwlr_screencopy_manager_v1*>(
+            wl_registry_bind(registry, name, &zwlr_screencopy_manager_v1_interface, globals->managerVersion));
+    }
+}
+
+void registryGlobalRemove(void*, wl_registry*, std::uint32_t) {}
+
+const wl_registry_listener kRegistryListener = {
+    registryGlobal,
+    registryGlobalRemove,
+};
+
+bool createShmBuffer(FrameState& state) {
+    if (!state.haveBufferInfo || !state.shm || !state.frame) {
+        state.error = "screencopy buffer information is incomplete";
+        return false;
+    }
+    if (state.format != kShmFormatArgb8888 && state.format != kShmFormatXrgb8888) {
+        state.error = "unsupported wl_shm format " + std::to_string(state.format);
+        return false;
+    }
+    if (state.width == 0 || state.height == 0 || state.stride < state.width * 4) {
+        state.error = "invalid screencopy buffer geometry";
+        return false;
+    }
+
+    state.size = static_cast<std::size_t>(state.stride) * state.height;
+    state.fd = memfd_create("niricapture-frame", MFD_CLOEXEC);
+    if (state.fd < 0) {
+        state.error = std::string("memfd_create: ") + std::strerror(errno);
+        return false;
+    }
+    if (ftruncate(state.fd, static_cast<off_t>(state.size)) != 0) {
+        state.error = std::string("ftruncate: ") + std::strerror(errno);
+        return false;
+    }
+    state.data = mmap(nullptr, state.size, PROT_READ | PROT_WRITE, MAP_SHARED, state.fd, 0);
+    if (state.data == MAP_FAILED) {
+        state.error = std::string("mmap: ") + std::strerror(errno);
+        return false;
+    }
+    state.pool = wl_shm_create_pool(state.shm, state.fd, static_cast<std::int32_t>(state.size));
+    if (!state.pool) {
+        state.error = "wl_shm_create_pool failed";
+        return false;
+    }
+    state.buffer = wl_shm_pool_create_buffer(state.pool, 0, static_cast<std::int32_t>(state.width),
+                                             static_cast<std::int32_t>(state.height),
+                                             static_cast<std::int32_t>(state.stride), state.format);
+    wl_shm_pool_destroy(state.pool);
+    state.pool = nullptr;
+    if (!state.buffer) {
+        state.error = "wl_shm_pool_create_buffer failed";
+        return false;
+    }
+    zwlr_screencopy_frame_v1_copy(state.frame, state.buffer);
+    state.copyRequested = true;
+    return true;
+}
+
+void frameBuffer(void* data, zwlr_screencopy_frame_v1*, std::uint32_t format, std::uint32_t width, std::uint32_t height,
+                 std::uint32_t stride) {
+    auto* state = static_cast<FrameState*>(data);
+    state->format = format;
+    state->width = width;
+    state->height = height;
+    state->stride = stride;
+    state->haveBufferInfo = true;
+    if (!state->managerV3 && !state->copyRequested)
+        createShmBuffer(*state);
+}
+
+void frameFlags(void* data, zwlr_screencopy_frame_v1*, std::uint32_t flags) {
+    auto* state = static_cast<FrameState*>(data);
+    state->yInvert = (flags & 1U) != 0;
+}
+
+void frameReady(void* data, zwlr_screencopy_frame_v1*, std::uint32_t, std::uint32_t, std::uint32_t) {
+    static_cast<FrameState*>(data)->ready = true;
+}
+
+void frameFailed(void* data, zwlr_screencopy_frame_v1*) {
+    static_cast<FrameState*>(data)->failed = true;
+}
+
+void frameDamage(void*, zwlr_screencopy_frame_v1*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
+
+void frameLinuxDmabuf(void*, zwlr_screencopy_frame_v1*, std::uint32_t, std::uint32_t, std::uint32_t) {}
+
+void frameBufferDone(void* data, zwlr_screencopy_frame_v1*) {
+    auto* state = static_cast<FrameState*>(data);
+    if (!state->copyRequested)
+        createShmBuffer(*state);
+}
+
+const zwlr_screencopy_frame_v1_listener kFrameListener = {
+    frameBuffer,
+    frameFlags,
+    frameReady,
+    frameFailed,
+    frameDamage,
+    frameLinuxDmabuf,
+    frameBufferDone,
+};
+
+void releaseFrame(FrameState& state) {
+    if (state.frame) {
+        zwlr_screencopy_frame_v1_destroy(state.frame);
+        state.frame = nullptr;
+    }
+    if (state.buffer) {
+        wl_buffer_destroy(state.buffer);
+        state.buffer = nullptr;
+    }
+    if (state.data != MAP_FAILED) {
+        munmap(state.data, state.size);
+        state.data = MAP_FAILED;
+    }
+    if (state.fd >= 0) {
+        close(state.fd);
+        state.fd = -1;
+    }
+}
+
+bool captureFrame(Globals& globals, wl_output* output, FrameState& state, std::string& error) {
+    state.shm = globals.shm;
+    state.manager = globals.manager;
+    state.managerV3 = globals.managerVersion >= 3;
+    state.frame = zwlr_screencopy_manager_v1_capture_output(globals.manager, 0, output);
+    if (!state.frame) {
+        error = "zwlr_screencopy_manager_v1_capture_output failed";
+        return false;
+    }
+    zwlr_screencopy_frame_v1_add_listener(state.frame, &kFrameListener, &state);
+
+    while (!state.ready && !state.failed && state.error.empty()) {
+        if (wl_display_flush(globals.display) < 0 && errno != EAGAIN) {
+            error = std::string("wl_display_flush: ") + std::strerror(errno);
+            break;
+        }
+        pollfd descriptor {wl_display_get_fd(globals.display), POLLIN, 0};
+        const int result = poll(&descriptor, 1, kCaptureTimeoutMs);
+        if (result == 0) {
+            error = "screencopy timed out";
+            break;
+        }
+        if (result < 0) {
+            if (errno == EINTR)
+                continue;
+            error = std::string("poll: ") + std::strerror(errno);
+            break;
+        }
+        if (wl_display_dispatch(globals.display) < 0) {
+            error = std::string("wl_display_dispatch: ") + std::strerror(errno);
+            break;
+        }
+    }
+
+    if (!state.error.empty())
+        error = state.error;
+    else if (state.failed)
+        error = "compositor reported screencopy failure";
+    else if (!state.ready)
+        error = "screencopy did not complete";
+    return error.empty();
+}
+
+std::vector<std::uint8_t> convertToRgba(const FrameState& state) {
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(state.width) * state.height * 4);
+    const auto* source = static_cast<const std::uint8_t*>(state.data);
+    for (std::uint32_t y = 0; y < state.height; ++y) {
+        const auto* row = source + static_cast<std::size_t>(y) * state.stride;
+        auto*       destination = rgba.data() + static_cast<std::size_t>(y) * state.width * 4;
+        for (std::uint32_t x = 0; x < state.width; ++x) {
+            const auto* pixel = row + static_cast<std::size_t>(x) * 4;
+            destination[0] = pixel[2];
+            destination[1] = pixel[1];
+            destination[2] = pixel[0];
+            destination[3] = state.format == kShmFormatArgb8888 ? pixel[3] : 255;
+            destination += 4;
+        }
+    }
+    return rgba;
+}
+
+bool runProcess(const std::vector<std::string>& arguments, std::string& output, int& exitCode, std::string& error) {
+    int descriptors[2] {};
+    if (pipe2(descriptors, O_CLOEXEC) != 0) {
+        error = std::string("pipe2: ") + std::strerror(errno);
+        return false;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        error = std::string("fork: ") + std::strerror(errno);
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return false;
+    }
+    if (pid == 0) {
+        dup2(descriptors[1], STDOUT_FILENO);
+        close(descriptors[0]);
+        close(descriptors[1]);
+        std::vector<char*> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const auto& argument : arguments)
+            argv.push_back(const_cast<char*>(argument.c_str()));
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    close(descriptors[1]);
+    char    buffer[4096];
+    ssize_t count = 0;
+    while ((count = read(descriptors[0], buffer, sizeof(buffer))) > 0)
+        output.append(buffer, static_cast<std::size_t>(count));
+    close(descriptors[0]);
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        error = std::string("waitpid: ") + std::strerror(errno);
+        return false;
+    }
+    exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    return true;
+}
+
+struct NiriOutput {
+    std::string name;
+    double      x = 0.0;
+    double      y = 0.0;
+    double      width = 0.0;
+    double      height = 0.0;
+    double      scale = 1.0;
+    int         transform = 0;
+    std::string transformName;
+};
+
+int transformFromName(const std::string& name) {
+    if (name == "Normal")
+        return 0;
+    if (name == "90")
+        return 1;
+    if (name == "180")
+        return 2;
+    if (name == "270")
+        return 3;
+    if (name == "Flipped")
+        return 4;
+    if (name == "Flipped90")
+        return 5;
+    if (name == "Flipped180")
+        return 6;
+    if (name == "Flipped270")
+        return 7;
+    return -1;
+}
+
+bool queryNiriOutput(NiriOutput& output, std::string& error) {
+    std::string outputsJson;
+    std::string focusedJson;
+    int         outputsExit = 0;
+    int         focusedExit = 0;
+    if (!runProcess({"niri", "msg", "--json", "outputs"}, outputsJson, outputsExit, error))
+        return false;
+    if (outputsExit != 0) {
+        error = "niri msg --json outputs failed with exit " + std::to_string(outputsExit);
+        return false;
+    }
+    if (!runProcess({"niri", "msg", "--json", "focused-output"}, focusedJson, focusedExit, error))
+        return false;
+    if (focusedExit != 0) {
+        error = "niri msg --json focused-output failed with exit " + std::to_string(focusedExit);
+        return false;
+    }
+
+    const auto outputs = nlohmann::json::parse(outputsJson, nullptr, false);
+    const auto focused = nlohmann::json::parse(focusedJson, nullptr, false);
+    if (outputs.is_discarded() || !outputs.is_object() || focused.is_discarded() || !focused.is_object()) {
+        error = "could not parse niri output JSON";
+        return false;
+    }
+    if (outputs.size() != 1) {
+        error = "single monitor only: niri reports " + std::to_string(outputs.size()) + " outputs";
+        return false;
+    }
+    if (!focused.contains("name") || !focused["name"].is_string() ||
+        !focused.contains("logical") || !focused["logical"].is_object()) {
+        error = "niri focused-output is missing name or logical geometry";
+        return false;
+    }
+
+    output.name = focused["name"].get<std::string>();
+    if (!outputs.contains(output.name)) {
+        error = "focused output " + output.name + " is not present in niri outputs";
+        return false;
+    }
+    const auto& logical = focused["logical"];
+    if (!logical.contains("x") || !logical.contains("y") || !logical.contains("width") || !logical.contains("height") ||
+        !logical.contains("scale") || !logical.contains("transform") || !logical["transform"].is_string()) {
+        error = "niri logical output is missing fields";
+        return false;
+    }
+    output.x = logical["x"].get<double>();
+    output.y = logical["y"].get<double>();
+    output.width = logical["width"].get<double>();
+    output.height = logical["height"].get<double>();
+    output.scale = logical["scale"].get<double>();
+    output.transformName = logical["transform"].get<std::string>();
+    output.transform = transformFromName(output.transformName);
+    if (output.transform < 0) {
+        error = "unsupported niri output transform " + output.transformName;
+        return false;
+    }
+    if (output.width <= 0.0 || output.height <= 0.0 || output.scale <= 0.0) {
+        error = "niri logical output geometry is invalid";
+        return false;
+    }
+    return true;
+}
+
+std::string environmentValue(const char* name) {
+    const char* value = std::getenv(name);
+    return value ? std::string(value) : std::string();
+}
+
+std::string runtimeBase() {
+    const std::string xdg = environmentValue("XDG_RUNTIME_DIR");
+    if (xdg.empty() || xdg.front() != '/')
+        return {};
+    return xdg;
+}
+
+bool ensurePrivateDirectory(const std::string& path, std::string& error) {
+    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
+        error = "mkdir " + path + ": " + std::strerror(errno);
+        return false;
+    }
+    struct stat info {};
+    if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != geteuid()) {
+        error = path + " is not a private directory owned by this user";
+        return false;
+    }
+    if ((info.st_mode & 0777) != 0700 && chmod(path.c_str(), 0700) != 0) {
+        error = "chmod " + path + ": " + std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+bool writeExclusive(const std::string& path, const void* data, std::size_t size, std::string& error) {
+    const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (descriptor < 0) {
+        error = "open " + path + ": " + std::strerror(errno);
+        return false;
+    }
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    std::size_t offset = 0;
+    while (offset < size) {
+        const ssize_t written = write(descriptor, bytes + offset, size - offset);
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            error = "write " + path + ": " + std::strerror(errno);
+            close(descriptor);
+            return false;
+        }
+        offset += static_cast<std::size_t>(written);
+    }
+    if (fsync(descriptor) != 0) {
+        error = "fsync " + path + ": " + std::strerror(errno);
+        close(descriptor);
+        return false;
+    }
+    if (close(descriptor) != 0) {
+        error = "close " + path + ": " + std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+std::string defaultUiPath() {
+    char    buffer[4096];
+    const ssize_t count = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+    if (count > 0) {
+        buffer[count] = '\0';
+        const std::string executable(buffer);
+        const auto        slash = executable.find_last_of('/');
+        if (slash != std::string::npos) {
+            const std::string sibling = executable.substr(0, slash + 1) + "hyprcapture-ui";
+            if (access(sibling.c_str(), X_OK) == 0)
+                return sibling;
+        }
+    }
+    return "hyprcapture-ui";
+}
+
+bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
+    for (int index = 1; index < argc; ++index) {
+        const std::string argument = argv[index];
+        if (argument == "-h" || argument == "--help") {
+            options.help = true;
+        } else if (argument == "--keep") {
+            options.keep = true;
+        } else if (argument == "--mode" || argument == "--ui") {
+            if (index + 1 >= argc) {
+                error = argument + " requires a value";
+                return false;
+            }
+            const std::string value = argv[++index];
+            if (argument == "--mode")
+                options.mode = value;
+            else
+                options.ui = value;
+        } else {
+            error = "unknown argument " + argument;
+            return false;
+        }
+    }
+    return true;
+}
+
+void printUsage(const char* program) {
+    std::printf("Usage: %s [options]\n\n", program);
+    std::printf("Options:\n");
+    std::printf("  --mode <fullscreen|region>  Capture mode for the UI session (default: fullscreen)\n");
+    std::printf("  --ui <path>                 UI executable (default: sibling hyprcapture-ui)\n");
+    std::printf("  --keep                      Keep the runtime session files after the UI exits\n");
+    std::printf("  -h, --help                  Show this help\n");
+}
+
+void cleanupSession(const std::string& root, const std::string& directory, const std::vector<std::string>& files) {
+    for (const auto& file : files)
+        unlink(file.c_str());
+    if (!directory.empty())
+        rmdir(directory.c_str());
+    if (!root.empty())
+        rmdir(root.c_str());
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Options     options;
+    std::string error;
+    if (!parseOptions(argc, argv, options, error)) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        return 2;
+    }
+    if (options.help) {
+        printUsage(argv[0]);
+        return 0;
+    }
+
+    hyprcapture::CaptureMode mode = hyprcapture::CaptureMode::Fullscreen;
+    if (options.mode == "fullscreen") {
+        mode = hyprcapture::CaptureMode::Fullscreen;
+    } else if (options.mode == "region") {
+        mode = hyprcapture::CaptureMode::Region;
+    } else {
+        std::fprintf(stderr, "niricapture-launch: invalid mode %s (expected fullscreen or region)\n", options.mode.c_str());
+        return 2;
+    }
+
+    NiriOutput niri;
+    if (!queryNiriOutput(niri, error)) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        return 1;
+    }
+    std::fprintf(stderr, "niricapture-launch: focused output %s %.0fx%.0f scale %.3f transform %s\n", niri.name.c_str(),
+                 niri.width, niri.height, niri.scale, niri.transformName.c_str());
+
+    Globals globals;
+    globals.display = wl_display_connect(nullptr);
+    if (!globals.display) {
+        std::fprintf(stderr, "niricapture-launch: cannot connect to the Wayland display\n");
+        return 1;
+    }
+    globals.registry = wl_display_get_registry(globals.display);
+    wl_registry_add_listener(globals.registry, &kRegistryListener, &globals);
+    if (wl_display_roundtrip(globals.display) < 0 || wl_display_roundtrip(globals.display) < 0) {
+        std::fprintf(stderr, "niricapture-launch: Wayland registry roundtrip failed\n");
+        wl_display_disconnect(globals.display);
+        return 1;
+    }
+    if (!globals.shm || !globals.manager) {
+        std::fprintf(stderr, "niricapture-launch: required Wayland globals are missing (wl_shm or zwlr_screencopy_manager_v1)\n");
+        wl_display_disconnect(globals.display);
+        return 1;
+    }
+
+    OutputInfo* target = nullptr;
+    for (const auto& output : globals.outputs) {
+        if (output->name == niri.name) {
+            target = output.get();
+            break;
+        }
+    }
+    if (!target || !target->proxy) {
+        std::fprintf(stderr, "niricapture-launch: no Wayland output matches niri output %s\n", niri.name.c_str());
+        wl_display_disconnect(globals.display);
+        return 1;
+    }
+
+    FrameState frame;
+    const bool captured = captureFrame(globals, target->proxy, frame, error);
+    if (!captured) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        releaseFrame(frame);
+        wl_display_disconnect(globals.display);
+        return 1;
+    }
+    const bool topDown = !frame.yInvert;
+    std::vector<std::uint8_t> rgba = convertToRgba(frame);
+    std::fprintf(stderr, "niricapture-launch: captured %ux%u stride %u format %s top-down %d\n", frame.width, frame.height,
+                 frame.stride, frame.format == kShmFormatArgb8888 ? "ARGB8888" : "XRGB8888", topDown ? 1 : 0);
+    const std::uint32_t artifactWidth = frame.width;
+    const std::uint32_t artifactHeight = frame.height;
+    releaseFrame(frame);
+    wl_display_disconnect(globals.display);
+
+    const std::string base = runtimeBase();
+    if (base.empty()) {
+        std::fprintf(stderr, "niricapture-launch: XDG_RUNTIME_DIR is not set to an absolute path\n");
+        return 1;
+    }
+    const std::string root = base + "/hyprcapture-" + std::to_string(geteuid());
+    if (!ensurePrivateDirectory(root, error)) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        return 1;
+    }
+
+    std::string templatePath = root + "/capture-XXXXXX";
+    std::vector<char> templateBuffer(templatePath.begin(), templatePath.end());
+    templateBuffer.push_back('\0');
+    char* created = mkdtemp(templateBuffer.data());
+    if (!created) {
+        std::fprintf(stderr, "niricapture-launch: mkdtemp %s: %s\n", root.c_str(), std::strerror(errno));
+        rmdir(root.c_str());
+        return 1;
+    }
+    const std::string directory(created);
+    const std::string artifactPath = directory + "/frame.rgba";
+    const std::string sessionPath = directory + "/session.json";
+
+    if (!writeExclusive(artifactPath, rgba.data(), rgba.size(), error)) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        cleanupSession(root, directory, {});
+        return 1;
+    }
+    struct stat artifactInfo {};
+    if (stat(artifactPath.c_str(), &artifactInfo) != 0 || static_cast<std::uint64_t>(artifactInfo.st_size) != rgba.size()) {
+        std::fprintf(stderr, "niricapture-launch: artifact size check failed\n");
+        cleanupSession(root, directory, {artifactPath});
+        return 1;
+    }
+
+    hyprcapture::CaptureSession session;
+    session.id = hyprcapture::makeSessionId();
+    session.regionCaptureAvailable = true;
+    session.scrollSessionVersion = 0;
+    session.defaults.mode = mode;
+    session.defaults.save = false;
+    session.defaults.clipboard = false;
+    session.defaults.showThumbnail = false;
+    session.defaults.notificationBackend = hyprcapture::NotificationBackend::System;
+    session.defaults.rememberSettings = false;
+    session.defaults.includeCursor = false;
+
+    hyprcapture::MonitorInfo monitor;
+    monitor.name = niri.name;
+    monitor.logicalGeometry = {niri.x, niri.y, niri.width, niri.height};
+    monitor.scale = niri.scale;
+    monitor.transform = niri.transform;
+    monitor.focused = true;
+    monitor.hdrCapable = false;
+    monitor.hdrActive = false;
+    monitor.artifactFormat = "rgba8";
+    monitor.artifactPath = artifactPath;
+    monitor.artifactWidth = static_cast<int>(artifactWidth);
+    monitor.artifactHeight = static_cast<int>(artifactHeight);
+    monitor.artifactTopDown = topDown;
+    session.monitors.push_back(monitor);
+
+    const std::string sessionJson = hyprcapture::encodeSessionJson(session);
+    const auto        decoded = hyprcapture::decodeSessionJson(sessionJson);
+    if (!decoded || decoded->monitors.size() != 1 || decoded->monitors.front().artifactPath != artifactPath ||
+        decoded->monitors.front().artifactWidth != static_cast<int>(artifactWidth) ||
+        decoded->monitors.front().artifactHeight != static_cast<int>(artifactHeight)) {
+        std::fprintf(stderr, "niricapture-launch: generated session JSON failed protocol validation\n");
+        cleanupSession(root, directory, {artifactPath});
+        return 1;
+    }
+    if (!writeExclusive(sessionPath, sessionJson.data(), sessionJson.size(), error)) {
+        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
+        cleanupSession(root, directory, {artifactPath});
+        return 1;
+    }
+
+    std::fprintf(stderr, "niricapture-launch: artifact %s (%llu bytes, expected %llu)\n", artifactPath.c_str(),
+                 static_cast<unsigned long long>(rgba.size()),
+                 static_cast<unsigned long long>(static_cast<std::uint64_t>(artifactWidth) * artifactHeight * 4));
+    std::fprintf(stderr, "niricapture-launch: session %s\n", sessionPath.c_str());
+
+    const std::string uiPath = options.ui.empty() ? defaultUiPath() : options.ui;
+    std::vector<std::string> arguments {
+        uiPath,
+        "--session-json-file",
+        sessionPath,
+        "--mode",
+        hyprcapture::toString(mode),
+        "--notification-backend",
+        "system",
+        "--save",
+        "0",
+        "--clipboard",
+        "0",
+        "--thumbnail",
+        "0",
+    };
+    std::vector<char*> argumentPointers;
+    argumentPointers.reserve(arguments.size() + 1);
+    for (auto& argument : arguments)
+        argumentPointers.push_back(argument.data());
+    argumentPointers.push_back(nullptr);
+
+    std::fprintf(stderr, "niricapture-launch: starting %s\n", uiPath.c_str());
+    pid_t child = -1;
+    const int spawnResult = posix_spawnp(&child, uiPath.c_str(), nullptr, nullptr, argumentPointers.data(), environ);
+    if (spawnResult != 0) {
+        std::fprintf(stderr, "niricapture-launch: could not start %s: %s\n", uiPath.c_str(), std::strerror(spawnResult));
+        cleanupSession(root, directory, {artifactPath, sessionPath});
+        return 1;
+    }
+
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno == EINTR)
+            continue;
+        std::fprintf(stderr, "niricapture-launch: waitpid: %s\n", std::strerror(errno));
+        cleanupSession(root, directory, {artifactPath, sessionPath});
+        return 1;
+    }
+    const int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    std::fprintf(stderr, "niricapture-launch: UI exited with %d\n", exitCode);
+
+    if (options.keep) {
+        std::fprintf(stderr, "niricapture-launch: keeping %s\n", directory.c_str());
+    } else {
+        cleanupSession(root, directory, {artifactPath, sessionPath});
+    }
+    return exitCode == 0 ? 0 : 1;
+}

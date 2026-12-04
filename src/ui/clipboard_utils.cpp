@@ -92,7 +92,10 @@ bool ensurePrivateDirectory(const QString& path) {
 
 QString privateRuntimeRoot() {
     const QString rootName = QStringLiteral("hyprcapture-%1").arg(QString::number(static_cast<qulonglong>(geteuid())));
-    QStringList   bases{QStringLiteral("/dev/shm"), QDir::tempPath()};
+    QStringList   bases;
+    if (const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"); !runtime.isEmpty())
+        bases.append(QFile::decodeName(runtime));
+    bases.append({QStringLiteral("/dev/shm"), QDir::tempPath()});
     bases.removeDuplicates();
     for (const QString& base : bases) {
         const QFileInfo baseInfo(base);

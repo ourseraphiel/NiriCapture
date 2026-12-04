@@ -68,6 +68,11 @@ SessionLockGuard::~SessionLockGuard() {
 }
 
 bool SessionLockGuard::cancelled() {
+    // The Hyprland plugin lock channel does not exist on other compositors.
+    // With no Hyprland instance at all, keep the guard inert instead of
+    // treating the missing socket as a lost compositor connection.
+    if (m_fd < 0 && sessionLockSocketPath().empty())
+        return false;
     if (!m_cancelled && m_startupFd >= 0) {
         char command[8];
         const auto bytes = recv(m_startupFd, command, sizeof(command), MSG_PEEK | MSG_DONTWAIT | MSG_TRUNC);

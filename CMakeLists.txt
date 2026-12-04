@@ -187,6 +187,35 @@ target_link_libraries(hyprcapture-ui PRIVATE ${OpenCV_LIBS} Qt6::Network Qt6::Co
 target_link_libraries(hyprcapture-ui PRIVATE ${GIO_LIBRARIES} PkgConfig::PULSE PkgConfig::PIPEWIRE)
 target_link_options(hyprcapture-ui PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 
+# niri-side launcher: freezes the focused output with wlr-screencopy, writes a
+# private session, and waits for the Qt UI. No Hyprland or plugin sources.
+if(WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER)
+  set(NIRICAPTURE_SCREECOPY_XML "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml")
+  set(NIRICAPTURE_SCREECOPY_HEADER "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-client.h")
+  set(NIRICAPTURE_SCREECOPY_CODE "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-protocol.c")
+  add_custom_command(
+    OUTPUT "${NIRICAPTURE_SCREECOPY_HEADER}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${NIRICAPTURE_SCREECOPY_XML}" "${NIRICAPTURE_SCREECOPY_HEADER}"
+    DEPENDS "${NIRICAPTURE_SCREECOPY_XML}"
+    VERBATIM)
+  add_custom_command(
+    OUTPUT "${NIRICAPTURE_SCREECOPY_CODE}"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${NIRICAPTURE_SCREECOPY_XML}" "${NIRICAPTURE_SCREECOPY_CODE}"
+    DEPENDS "${NIRICAPTURE_SCREECOPY_XML}"
+    VERBATIM)
+  add_executable(niricapture-launch
+    src/launcher/main.cpp
+    "${NIRICAPTURE_SCREECOPY_HEADER}"
+    "${NIRICAPTURE_SCREECOPY_CODE}"
+    src/shared/config.cpp
+    src/shared/protocol.cpp)
+  set_target_properties(niricapture-launch PROPERTIES AUTOMOC OFF)
+  target_include_directories(niricapture-launch PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(niricapture-launch PRIVATE PkgConfig::WAYLAND_CLIENT nlohmann_json::nlohmann_json)
+  target_link_options(niricapture-launch PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+  install(TARGETS niricapture-launch RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 # Optional inference stays outside the compositor and UI. No TensorFlow headers
 # are needed here; the pinned CPU runtime is loaded through its stable C ABI.
 add_library(hyprcapture-dtln STATIC src/audio/dtln.cpp src/audio/dtln_stream.cpp)
