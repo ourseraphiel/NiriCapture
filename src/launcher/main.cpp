@@ -40,8 +40,9 @@ constexpr std::uint32_t kShmFormatArgb8888 = 0;
 constexpr std::uint32_t kShmFormatXrgb8888 = 1;
 
 struct Options {
-    std::string mode = "fullscreen";
+    std::string mode = "region";
     std::string ui;
+    bool        editor = false;
     bool        keep = false;
     bool        help = false;
 };
@@ -521,6 +522,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
             options.help = true;
         } else if (argument == "--keep") {
             options.keep = true;
+        } else if (argument == "--editor") {
+            options.editor = true;
         } else if (argument == "--mode" || argument == "--ui") {
             if (index + 1 >= argc) {
                 error = argument + " requires a value";
@@ -542,7 +545,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
 void printUsage(const char* program) {
     std::printf("Usage: %s [options]\n\n", program);
     std::printf("Options:\n");
-    std::printf("  --mode <fullscreen|region>  Capture mode for the UI session (default: fullscreen)\n");
+    std::printf("  --mode <fullscreen|region>  Capture mode for the UI session (default: region)\n");
+    std::printf("  --editor                    Open the annotation editor after selecting the capture\n");
     std::printf("  --ui <path>                 UI executable (default: sibling hyprcapture-ui)\n");
     std::printf("  --keep                      Keep the runtime session files after the UI exits\n");
     std::printf("  -h, --help                  Show this help\n");
@@ -571,7 +575,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    hyprcapture::CaptureMode mode = hyprcapture::CaptureMode::Fullscreen;
+    hyprcapture::CaptureMode mode = hyprcapture::CaptureMode::Region;
     if (options.mode == "fullscreen") {
         mode = hyprcapture::CaptureMode::Fullscreen;
     } else if (options.mode == "region") {
@@ -679,9 +683,7 @@ int main(int argc, char** argv) {
     session.regionCaptureAvailable = true;
     session.scrollSessionVersion = 0;
     session.defaults.mode = mode;
-    session.defaults.save = false;
-    session.defaults.clipboard = false;
-    session.defaults.showThumbnail = false;
+    session.defaults.inPlaceEditToolbar = options.editor;
     session.defaults.notificationBackend = hyprcapture::NotificationBackend::System;
     session.defaults.rememberSettings = false;
     session.defaults.includeCursor = false;
@@ -730,12 +732,6 @@ int main(int argc, char** argv) {
         hyprcapture::toString(mode),
         "--notification-backend",
         "system",
-        "--save",
-        "0",
-        "--clipboard",
-        "0",
-        "--thumbnail",
-        "0",
     };
     std::vector<char*> argumentPointers;
     argumentPointers.reserve(arguments.size() + 1);
