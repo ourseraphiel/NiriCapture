@@ -811,9 +811,11 @@ class HoverTip final : public QFrame {
 
         const QRect bounds = m_overlay->rect().adjusted(8, 8, -8, -8);
         const QFontMetrics metrics(m_label->font());
-        const int naturalWidth = metrics.horizontalAdvance(text) + 24;
+        int textWidth = 0;
+        for (const QString& line : text.split('\n'))
+            textWidth = std::max(textWidth, metrics.horizontalAdvance(line));
         const int maxWidth = std::max(80, std::min(480, bounds.width() - 32));
-        m_label->setFixedWidth(std::clamp(naturalWidth, 80, maxWidth));
+        m_label->setFixedWidth(std::clamp(textWidth + 2, 1, maxWidth));
         m_label->setText(text);
         adjustSize();
 
