@@ -50,6 +50,7 @@
 #include <QGuiApplication>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QIcon>
 #include <QImageWriter>
 #include <QJsonArray>
@@ -723,6 +724,116 @@ QString cssRgba(QColor color, int alpha = -1) {
 }
 
 using hyprcapture::ui::mixedColor;
+
+// Rendered as a child of the layer-shell overlay: native Qt tooltip windows
+// become fullscreen surfaces with layer-shell. Installed as an application
+// event filter so it also covers the embedded annotation editor.
+class HoverTip final : public QFrame {
+  public:
+    explicit HoverTip(QWidget* overlay) : QFrame(overlay), m_overlay(overlay) {
+        setObjectName("hoverTip");
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFrameShape(QFrame::NoFrame);
+
+        const auto palette = QApplication::palette();
+        const QColor window = palette.color(QPalette::Window);
+        const QColor text = palette.color(QPalette::WindowText);
+        setStyleSheet(QStringLiteral(
+            "QFrame#hoverTip { background: %1; border: 1px solid %2; border-radius: 6px; }"
+            "QLabel { color: %3; background: transparent; }")
+            .arg(cssRgba(window), cssRgba(mixedColor(text, window, 0.55)), cssRgba(text)));
+
+        auto* layout = new QHBoxLayout(this);
+        layout->setContentsMargins(8, 5, 8, 5);
+        m_label = new QLabel(this);
+        m_label->setTextFormat(Qt::PlainText);
+        m_label->setWordWrap(true);
+        layout->addWidget(m_label);
+
+        m_hideTimer.setSingleShot(true);
+        connect(&m_hideTimer, &QTimer::timeout, this, &HoverTip::hideTip);
+        hide();
+        if (auto* app = QCoreApplication::instance())
+            app->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        switch (event->type()) {
+            case QEvent::ToolTip:
+            case QEvent::MouseButtonPress:
+            case QEvent::KeyPress:
+            case QEvent::Wheel:
+            case QEvent::Leave:
+            case QEvent::Hide:
+                break;
+            default:
+                return false;
+        }
+
+        auto* widget = qobject_cast<QWidget*>(watched);
+        const bool owned = widget && (widget == m_overlay || m_overlay->isAncestorOf(widget));
+        switch (event->type()) {
+            case QEvent::ToolTip:
+                if (owned && widget->isVisible() && !widget->toolTip().isEmpty()) {
+                    showFor(widget);
+                    event->accept();
+                    return true;
+                }
+                break;
+            case QEvent::MouseButtonPress:
+            case QEvent::KeyPress:
+            case QEvent::Wheel:
+            case QEvent::Leave:
+                if (owned)
+                    hideTip();
+                break;
+            case QEvent::Hide:
+                if (watched == m_overlay || owned)
+                    hideTip();
+                break;
+            default:
+                break;
+        }
+        return false;
+    }
+
+  private:
+    void hideTip() {
+        m_hideTimer.stop();
+        hide();
+    }
+
+    void showFor(QWidget* target) {
+        const QString text = target->toolTip();
+        if (text.isEmpty())
+            return;
+
+        const QRect bounds = m_overlay->rect().adjusted(8, 8, -8, -8);
+        const QFontMetrics metrics(m_label->font());
+        const int naturalWidth = metrics.horizontalAdvance(text) + 24;
+        const int maxWidth = std::max(80, std::min(480, bounds.width() - 32));
+        m_label->setFixedWidth(std::clamp(naturalWidth, 80, maxWidth));
+        m_label->setText(text);
+        adjustSize();
+
+        const QRect targetRect(target->mapTo(m_overlay, QPoint(0, 0)), target->size());
+        int x = targetRect.center().x() - width() / 2;
+        int y = targetRect.top() - height() - 8;
+        if (y < bounds.top())
+            y = targetRect.bottom() + 8;
+        x = std::clamp(x, bounds.left(), std::max(bounds.left(), bounds.right() - width() + 1));
+        y = std::clamp(y, bounds.top(), std::max(bounds.top(), bounds.bottom() - height() + 1));
+        move(x, y);
+        raise();
+        show();
+        m_hideTimer.start(2600);
+    }
+
+    QWidget* m_overlay = nullptr;
+    QLabel* m_label = nullptr;
+    QTimer m_hideTimer;
+};
 
 QString toolbarStyleSheet(const QPalette& palette) {
     const QColor window = palette.color(QPalette::Window);
@@ -1521,6 +1632,7 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
     QElapsedTimer toolbarTimer;
     toolbarTimer.start();
     buildToolbar();
+    new HoverTip(this);
     connect(this, &CaptureOverlay::finishingStarted, this, &CaptureOverlay::saveRememberedSettings);
     traceTiming(QStringLiteral("build_toolbar"), toolbarTimer.elapsed());
 

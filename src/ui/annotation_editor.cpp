@@ -2299,6 +2299,7 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
         step->setFixedSize(22, 26);
         step->setAutoRepeat(true);
         step->setAccessibleName(tr("Width") + (direction < 0 ? " −" : " +"));
+        step->setToolTip(step->accessibleName());
         colorTop->addWidget(step);
         if (direction < 0) colorTop->addWidget(ui.width);
         connect(step, &QToolButton::clicked, ui.width, [spin = ui.width, direction] { spin->stepBy(direction); });
@@ -2429,6 +2430,7 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
             step->setFixedSize(22, direction > 0 ? fieldHeight/2 : fieldHeight-fieldHeight/2);
             step->setAutoRepeat(true);
             step->setAccessibleName(tr("Font size") + (direction > 0 ? " +" : " −"));
+            step->setToolTip(step->accessibleName());
             step->setStyleSheet(QString("QToolButton { color:%1; background:%2; border:1px solid %3; padding:0; }")
                 .arg(ink, surface, border));
             sizeSteps->addWidget(step);
@@ -2710,12 +2712,14 @@ bool AnnotationEditor::eventFilter(QObject* object, QEvent* event) {
     }
     if (event->type() == QEvent::ToolTip) {
         if (auto* widget = qobject_cast<QWidget*>(object); widget && (widget == this || isAncestorOf(widget))) {
-            // Native Qt tooltip windows become fullscreen surfaces with
-            // layer-shell. Keep the same help available to accessibility.
+            // Keep the help available to accessibility. Do not consume the
+            // event: the enclosing overlay's HoverTip renders it as a child
+            // widget, since native tooltip windows become fullscreen surfaces
+            // with layer-shell. This filter is installed after the overlay's,
+            // so it runs first; returning false lets the overlay see it next.
             if (!widget->toolTip().isEmpty())
                 widget->setAccessibleDescription(widget->toolTip());
-            event->accept();
-            return true;
+            return false;
         }
     }
     return QWidget::eventFilter(object, event);
