@@ -749,6 +749,7 @@ class HoverTip final : public QFrame {
         m_label = new QLabel(this);
         m_label->setTextFormat(Qt::PlainText);
         m_label->setWordWrap(true);
+        m_label->setAlignment(Qt::AlignCenter);
         layout->addWidget(m_label);
 
         m_hideTimer.setSingleShot(true);
