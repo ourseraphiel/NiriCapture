@@ -1,7 +1,7 @@
 # NiriCapture
 
 > [!NOTE]
-> NiriCapture is a fork of [HyprCapture](https://github.com/gfhdhytghd/HyprCapture) for the niri compositor. The original project and its authors (gfhdhytghd and HyprCapture contributors) are credited here. The Hyprland plugin is disabled in the niri build. The original HyprCapture documentation below is retained for attribution and does not yet describe the niri port.
+> NiriCapture is a fork of [HyprCapture](https://github.com/gfhdhytghd/HyprCapture) for the niri compositor. The original project and its authors (gfhdhytghd and HyprCapture contributors) are credited here. The Hyprland plugin is disabled in the niri build. The original HyprCapture documentation below is retained for attribution; the niri-specific section below covers the port.
 
 > [!IMPORTANT]
 > `master` targets the latest official Hyprland release, currently v0.57.2 (`hyprwm/Hyprland` `11cbc6c5`); `flake.lock` pins that release.
@@ -22,6 +22,96 @@ See the [changelog](https://gfhdhytghd.github.io/HyprCapture/) for release histo
 
 > [!WARNING]
 > This software is vibe coded: 2% human, 20% Claude, 78% OpenAI Codex. It has been manually audited; warning in case you mind it.
+
+## NiriCapture on niri
+
+The niri build uses two binaries: `niricapture-launch` (freezes the focused output with `wlr-screencopy`, writes the session, and starts the UI) and `hyprcapture-ui` (the Qt overlay, editor, output and thumbnail). There is no daemon and no Hyprland dependency.
+
+### Configuration
+
+`niricapture-launch` reads one optional file once per capture:
+
+```
+$XDG_CONFIG_HOME/niricapture/config.ini
+```
+
+When `XDG_CONFIG_HOME` is unset:
+
+```
+~/.config/niricapture/config.ini
+```
+
+The file is a flat `key = value` INI with `#`/`;` comments and no sections. The keys are the HyprCapture plugin option names, so the output-option descriptions in the original documentation still apply where the feature exists on niri. A complete commented example lives at [`examples/config.ini`](examples/config.ini). For testing, `NIRICAPTURE_CONFIG=/absolute/path/to/config.ini` overrides the path.
+
+Supported keys:
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `save` | `true` | Save the screenshot to `save_dir`. |
+| `clipboard` | `true` | Copy to the Wayland clipboard. |
+| `show_thumbnail` | `true` | Show the result thumbnail. |
+| `screenshot_notification` | `true` | Notify after a successful save. |
+| `save_dir` | `$XDG_PICTURES_DIR/Screenshots` | Leading `~`, `$HOME` and `$XDG_*` are expanded. Empty is rejected. |
+| `filename_template` | `Screenshot-%Y-%m-%d-%H%M%S.png` | `strftime` plus `{window_class}` / `{window_title}`. The extension is always replaced with `.png`. |
+| `language` | `auto` | `auto`, `en`, `zh_CN`, `zh_TW`, `ja`, `de`, `fr`, `es`, `ko`; unknown values fall back to English. |
+| `thumbnail_timeout_ms` | `5000` | `0` keeps the thumbnail open. |
+| `thumbnail_monitor` | `active` | `active`, `primary`, `all`, or an output name. |
+| `thumbnail_max_width` | `180` | Clamped to `48..1024`. |
+| `thumbnail_max_height` | `120` | Clamped to `48..1024`. |
+| `thumbnail_margin` | `24` | Clamped to `0..512`. |
+| `thumbnail_rounding` | `0` | Clamped to `0..128`. |
+| `thumbnail_opacity` | `100` | Clamped to `0..100`. |
+| `thumbnail_border_size` | `0` | Clamped to `0..16`. |
+| `thumbnail_position` | `bottom_right` | `top_left`, `top_right`, `bottom_left`, `bottom_right`. |
+| `thumbnail_border_color` | empty | `#RRGGBB`, `#RRGGBBAA`, `rgba(RRGGBBAA)`, `0xAARRGGBB`; invalid uses the palette color. |
+| `thumbnail_animation` | `true` | Animate thumbnail swipes. |
+| `watermark` | empty | PNG/JPG path or built-in `activate-linux`, `hypercam2`, `hyprcam2`. Missing files warn at load. |
+| `watermark_position` | `central` | Nine positions; common aliases are accepted. |
+| `watermark_width` | `20%` | Pixels or screenshot-width percent. |
+| `watermark_offset` | `0 0` | X/Y offset in pixels or percent. |
+| `notification_title_template` | `Screenshot captured` | `strftime` plus `{mode}`, `{window_class}`, `{window_title}`, `{filename}`, `{path}`. |
+| `notification_body_template` | `Saved {filename} ({window_title})` | Same placeholders. |
+
+`include_cursor`, `remember_settings` and `notification_backend` are not exposed by the niri launcher and stay fixed (`false`, `false`, `system`). HDR, recording and scrolling-capture keys are not supported on niri. Setting any of these keys logs a warning and is ignored; a bad config never stops a capture.
+
+Config warnings go to:
+
+```
+$XDG_STATE_HOME/niricapture/launcher.log
+```
+
+or, when `XDG_STATE_HOME` is unset:
+
+```
+~/.local/state/niricapture/launcher.log
+```
+
+If any warning occurred, one summary desktop notification is shown after the UI exits. This uses `notify-send` from libnotify.
+
+### Runtime dependencies
+
+- `wl-clipboard` (`wl-copy`) for the clipboard; Qt's clipboard fallback is used when it is unavailable.
+- `libnotify` (`notify-send`) for screenshot notifications and launcher config warnings.
+- `niri` with `wlr-screencopy` support (the launcher uses `niri msg --json` and `zwlr_screencopy_manager_v1`).
+
+### niri keybinds
+
+Add to `~/.config/niri/config.kdl`:
+
+```kdl
+binds {
+    // Plain region capture.
+    Mod+Shift+S { spawn "niricapture-launch"; }
+
+    // Region capture that opens the annotation editor after selection.
+    Mod+Shift+E { spawn "niricapture-launch" "--editor"; }
+
+    // Fullscreen capture.
+    Mod+Shift+F { spawn "niricapture-launch" "--mode" "fullscreen"; }
+}
+```
+
+If `niricapture-launch` is not on `PATH`, use the installed absolute path in the `spawn` argument.
 
 ## Open-source acknowledgements
 

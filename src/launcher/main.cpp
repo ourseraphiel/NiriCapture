@@ -6,6 +6,7 @@
 
 #include "shared/config.hpp"
 #include "shared/protocol.hpp"
+#include "shared/thumbnail_config.hpp"
 #include "wlr-screencopy-client.h"
 
 #include <nlohmann/json.hpp>
@@ -13,11 +14,17 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <linux/memfd.h>
 #include <memory>
 #include <poll.h>
@@ -29,6 +36,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 extern char** environ;
@@ -515,6 +523,487 @@ std::string defaultUiPath() {
     return "hyprcapture-ui";
 }
 
+// ---------------------------------------------------------------------------
+// Launcher configuration
+//
+// niricapture-launch reads $XDG_CONFIG_HOME/niricapture/config.ini once per
+// launch. The file is a flat INI of plugin-style keys; it is applied to the
+// session defaults before the session JSON is encoded. CLI --mode/--editor
+// still win. A bad config never stops a capture: every problem becomes a
+// warning, which is appended to $XDG_STATE_HOME/niricapture/launcher.log and
+// summarised with one desktop notification after the UI exits. The notification
+// is deliberately delayed so it cannot appear in the frozen capture artifact.
+
+constexpr std::uintmax_t kMaxConfigBytes = 64 * 1024;
+constexpr std::size_t    kMaxConfigStringBytes = 4096;
+constexpr std::int64_t   kMaxThumbnailTimeoutMs = 60 * 60 * 1000;
+
+struct ConfigLoadResult {
+    std::string              path;
+    std::vector<std::string> warnings;
+    bool                     logWritten = false;
+};
+
+std::string trimConfigValue(std::string_view value) {
+    const auto first = value.find_first_not_of(" \t\r\n\f\v");
+    if (first == std::string_view::npos)
+        return {};
+    const auto last = value.find_last_not_of(" \t\r\n\f\v");
+    return std::string(value.substr(first, last - first + 1));
+}
+
+std::string lowerAscii(std::string_view value) {
+    std::string result(value);
+    for (char& ch : result)
+        if (ch >= 'A' && ch <= 'Z')
+            ch = static_cast<char>(ch + ('a' - 'A'));
+    return result;
+}
+
+bool parseConfigBool(std::string_view value, bool& result) {
+    const std::string normalized = lowerAscii(trimConfigValue(value));
+    if (normalized == "true" || normalized == "1" || normalized == "yes" || normalized == "on") {
+        result = true;
+        return true;
+    }
+    if (normalized == "false" || normalized == "0" || normalized == "no" || normalized == "off") {
+        result = false;
+        return true;
+    }
+    return false;
+}
+
+bool parseConfigInteger(std::string_view value, std::int64_t& result) {
+    std::string_view input = value;
+    if (!input.empty() && input.front() == '+')
+        input.remove_prefix(1);
+    if (input.empty())
+        return false;
+    const auto parsed = std::from_chars(input.data(), input.data() + input.size(), result);
+    return parsed.ec == std::errc{} && parsed.ptr == input.data() + input.size();
+}
+
+std::string homeDirectory() {
+    const char* home = std::getenv("HOME");
+    return home && *home ? std::string(home) : std::string();
+}
+
+std::string launcherConfigPath() {
+    // Test/debug override: NIRICAPTURE_CONFIG=/absolute/path/to/config.ini
+    const char* override = std::getenv("NIRICAPTURE_CONFIG");
+    if (override && *override)
+        return hyprcapture::expandUserPath(override).string();
+    const char* configHome = std::getenv("XDG_CONFIG_HOME");
+    if (configHome && *configHome)
+        return std::string(configHome) + "/niricapture/config.ini";
+    const std::string home = homeDirectory();
+    if (!home.empty())
+        return home + "/.config/niricapture/config.ini";
+    return {};
+}
+
+std::string launcherStateLogPath() {
+    const char* stateHome = std::getenv("XDG_STATE_HOME");
+    if (stateHome && *stateHome)
+        return std::string(stateHome) + "/niricapture/launcher.log";
+    const std::string home = homeDirectory();
+    if (!home.empty())
+        return home + "/.local/state/niricapture/launcher.log";
+    return {};
+}
+
+// The UI's expandUserPath handles ~ and $XDG_* later. The launcher additionally
+// expands $HOME here so save_dir behaves as documented in the example config.
+std::string expandHomeInConfigValue(std::string_view value) {
+    const std::string home = homeDirectory();
+    if (value == "$HOME" || value == "${HOME}")
+        return home;
+    if (value.starts_with("$HOME/"))
+        return home.empty() ? std::string{} : home + std::string(value.substr(5));
+    if (value.starts_with("${HOME}/"))
+        return home.empty() ? std::string{} : home + std::string(value.substr(7));
+    return std::string(value);
+}
+
+std::string normalizeWatermarkConfigId(std::string_view value) {
+    std::string id = lowerAscii(trimConfigValue(value));
+    if (id.starts_with("builtin:"))
+        id.erase(0, 8);
+    std::replace(id.begin(), id.end(), '_', '-');
+    std::replace(id.begin(), id.end(), ' ', '-');
+    return id;
+}
+
+bool watermarkConfigDisabled(std::string_view value) {
+    const auto id = normalizeWatermarkConfigId(value);
+    return id.empty() || id == "0" || id == "off" || id == "false" || id == "none" || id == "disabled";
+}
+
+bool watermarkConfigBuiltin(std::string_view value) {
+    const auto id = normalizeWatermarkConfigId(value);
+    const auto basename = std::filesystem::path(id).filename().string();
+    return id == "hyprcam" || id == "hyprcam2" || id == "hyprcam-2" ||
+           id == "unregistered-hyprcam" || id == "unregistered-hyprcam-2" || id == "unregistered-hyprcam-2.jpg" ||
+           basename == "unregistered-hyprcam-2" || basename == "unregistered-hyprcam-2.jpg" ||
+           id == "hypercam" || id == "hypercam2" || id == "hypercam-2" || id == "unregistered" ||
+           id == "unregistered-hypercam" || id == "unregistered-hypercam-2" || id == "unregistered-hypercam-2.jpg" ||
+           basename == "unregistered" || basename == "unregistered-hypercam-2" ||
+           basename == "unregistered-hypercam-2.jpg" ||
+           id == "activate-linux" || id == "activatelinux" || id == "linux-activation";
+}
+
+std::string configTimestamp() {
+    const auto now = std::chrono::system_clock::now();
+    const auto time = std::chrono::system_clock::to_time_t(now);
+    std::tm local {};
+    localtime_r(&time, &local);
+    char buffer[40] {};
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S%z", &local);
+    return buffer;
+}
+
+bool appendConfigLog(const std::string& path, const std::vector<std::string>& warnings) {
+    if (path.empty())
+        return false;
+    std::error_code error;
+    const auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, error);
+        if (!error)
+            std::filesystem::permissions(parent, std::filesystem::perms::owner_all,
+                                         std::filesystem::perm_options::replace, error);
+    }
+    if (error)
+        return false;
+    const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (descriptor < 0)
+        return false;
+    fchmod(descriptor, 0600);
+    const std::string stamp = configTimestamp();
+    bool success = true;
+    for (const auto& warning : warnings) {
+        const std::string entry = "[" + stamp + "] niricapture-launch: " + warning + "\n";
+        std::size_t offset = 0;
+        while (offset < entry.size()) {
+            const ssize_t written = write(descriptor, entry.data() + offset, entry.size() - offset);
+            if (written < 0) {
+                if (errno == EINTR)
+                    continue;
+                success = false;
+                break;
+            }
+            if (written == 0) {
+                success = false;
+                break;
+            }
+            offset += static_cast<std::size_t>(written);
+        }
+        if (!success)
+            break;
+    }
+    close(descriptor);
+    return success;
+}
+
+bool waitForNotificationProcess(pid_t pid, int timeoutMs) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    int status = 0;
+    for (;;) {
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid)
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (result < 0)
+            return false;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            kill(pid, SIGTERM);
+            waitpid(pid, &status, 0);
+            return false;
+        }
+        usleep(10 * 1000);
+    }
+}
+
+void notifyConfigWarnings(const ConfigLoadResult& result) {
+    if (result.warnings.empty())
+        return;
+    const std::string logPath = launcherStateLogPath();
+    std::string body;
+    if (result.logWritten && !logPath.empty())
+        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; see " + logPath;
+    else
+        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; " + result.warnings.front();
+    if (body.size() > 512)
+        body = body.substr(0, 512) + "...";
+
+    std::vector<std::string> arguments {
+        "notify-send",
+        "--app-name=NiriCapture",
+        "--urgency=normal",
+        "--expire-time=6000",
+        "NiriCapture config warning",
+        body,
+    };
+    std::vector<char*> pointers;
+    pointers.reserve(arguments.size() + 1);
+    for (auto& argument : arguments)
+        pointers.push_back(argument.data());
+    pointers.push_back(nullptr);
+
+    pid_t child = -1;
+    const int spawnResult = posix_spawnp(&child, "notify-send", nullptr, nullptr, pointers.data(), environ);
+    if (spawnResult != 0) {
+        std::fprintf(stderr, "niricapture-launch: could not start notify-send: %s\n", std::strerror(spawnResult));
+        return;
+    }
+    if (!waitForNotificationProcess(child, 5000))
+        std::fprintf(stderr, "niricapture-launch: notify-send failed or timed out\n");
+}
+
+class ConfigWarningNotifier {
+public:
+    explicit ConfigWarningNotifier(ConfigLoadResult result) : m_result(std::move(result)) {}
+    ~ConfigWarningNotifier() { notifyConfigWarnings(m_result); }
+    ConfigWarningNotifier(const ConfigWarningNotifier&) = delete;
+    ConfigWarningNotifier& operator=(const ConfigWarningNotifier&) = delete;
+
+private:
+    ConfigLoadResult m_result;
+};
+
+ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
+    ConfigLoadResult result;
+    result.path = launcherConfigPath();
+    if (result.path.empty())
+        return result;
+
+    const auto finish = [&]() {
+        if (!result.warnings.empty()) {
+            result.logWritten = appendConfigLog(launcherStateLogPath(), result.warnings);
+            for (const auto& warning : result.warnings)
+                std::fprintf(stderr, "niricapture-launch: %s\n", warning.c_str());
+            if (!result.logWritten)
+                std::fprintf(stderr, "niricapture-launch: could not write config log to %s\n", launcherStateLogPath().c_str());
+        }
+        return std::move(result);
+    };
+
+    struct stat info {};
+    if (stat(result.path.c_str(), &info) != 0) {
+        if (errno == ENOENT)
+            return finish();
+        result.warnings.push_back(result.path + ": " + std::strerror(errno));
+        return finish();
+    }
+    if (!S_ISREG(info.st_mode)) {
+        result.warnings.push_back(result.path + ": not a regular file; using built-in defaults");
+        return finish();
+    }
+    if (info.st_size > static_cast<off_t>(kMaxConfigBytes)) {
+        result.warnings.push_back(result.path + ": file is larger than 64 KiB; using built-in defaults");
+        return finish();
+    }
+
+    std::ifstream file(result.path, std::ios::in | std::ios::binary);
+    if (!file) {
+        result.warnings.push_back(result.path + ": cannot open file; using built-in defaults");
+        return finish();
+    }
+
+    std::string line;
+    int         lineNumber = 0;
+    bool        firstLine = true;
+    while (std::getline(file, line)) {
+        ++lineNumber;
+        if (firstLine) {
+            firstLine = false;
+            if (line.starts_with("\xEF\xBB\xBF"))
+                line.erase(0, 3);
+        }
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.find('\0') != std::string::npos) {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) +
+                                      ": line contains NUL; line ignored");
+            continue;
+        }
+        const std::string trimmed = trimConfigValue(line);
+        if (trimmed.empty() || trimmed.front() == '#' || trimmed.front() == ';')
+            continue;
+        if (trimmed.front() == '[') {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) +
+                                      ": sections are not supported; line ignored");
+            continue;
+        }
+        const auto equals = trimmed.find('=');
+        if (equals == std::string::npos) {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) +
+                                      ": malformed line (missing '='); line ignored");
+            continue;
+        }
+
+        std::string key = lowerAscii(trimConfigValue(std::string_view(trimmed).substr(0, equals)));
+        std::string value = trimConfigValue(std::string_view(trimmed).substr(equals + 1));
+        if (key.empty()) {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) + ": empty key; line ignored");
+            continue;
+        }
+        if (value.find('\0') != std::string::npos) {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) + ": value contains NUL; line ignored");
+            continue;
+        }
+        if (value.size() >= 2) {
+            const char front = value.front();
+            const char back = value.back();
+            if ((front == '"' && back == '"') || (front == '\'' && back == '\''))
+                value = value.substr(1, value.size() - 2);
+        }
+
+        const auto warn = [&](const std::string& message) {
+            result.warnings.push_back(result.path + ":" + std::to_string(lineNumber) + ": " + message);
+        };
+        const auto assignString = [&](std::string& target, const std::string& next, std::string_view name, bool rejectEmpty) {
+            if (next.size() > kMaxConfigStringBytes) {
+                warn(std::string(name) + " is longer than 4096 bytes; keeping previous value");
+                return false;
+            }
+            if (rejectEmpty && next.empty()) {
+                warn(std::string(name) + " is empty; keeping previous value");
+                return false;
+            }
+            target = next;
+            return true;
+        };
+        const auto assignBool = [&](bool& target, const std::string& next, std::string_view name) {
+            bool parsed = false;
+            if (!parseConfigBool(next, parsed)) {
+                warn(std::string(name) + " must be true or false; keeping previous value");
+                return;
+            }
+            target = parsed;
+        };
+        const auto assignInt = [&](std::int64_t& target, const std::string& next, std::string_view name,
+                                   std::int64_t minimum, std::int64_t maximum) {
+            std::int64_t parsed = 0;
+            if (!parseConfigInteger(next, parsed)) {
+                warn(std::string(name) + " must be an integer; keeping previous value");
+                return;
+            }
+            if (parsed < minimum || parsed > maximum) {
+                const auto clamped = std::clamp(parsed, minimum, maximum);
+                warn(std::string(name) + " is out of range " + std::to_string(minimum) + ".." + std::to_string(maximum) +
+                     "; clamped to " + std::to_string(clamped));
+                parsed = clamped;
+            }
+            target = parsed;
+        };
+
+        if (key == "save") {
+            assignBool(defaults.save, value, key);
+        } else if (key == "clipboard") {
+            assignBool(defaults.clipboard, value, key);
+        } else if (key == "show_thumbnail") {
+            assignBool(defaults.showThumbnail, value, key);
+        } else if (key == "screenshot_notification") {
+            assignBool(defaults.screenshotNotification, value, key);
+        } else if (key == "save_dir") {
+            const std::string previous = defaults.saveDir;
+            if (assignString(defaults.saveDir, value, key, true)) {
+                const std::string expanded = expandHomeInConfigValue(defaults.saveDir);
+                if (expanded.empty()) {
+                    warn("save_dir cannot be expanded because HOME is unset; keeping previous value");
+                    defaults.saveDir = previous;
+                } else if (expanded.size() > kMaxConfigStringBytes) {
+                    warn("save_dir is longer than 4096 bytes after expansion; keeping previous value");
+                    defaults.saveDir = previous;
+                } else {
+                    defaults.saveDir = expanded;
+                }
+            }
+        } else if (key == "filename_template") {
+            assignString(defaults.filenameTemplate, value, key, false);
+        } else if (key == "language") {
+            assignString(defaults.language, value, key, false);
+        } else if (key == "notification_title_template") {
+            assignString(defaults.notificationTitleTemplate, value, key, false);
+        } else if (key == "notification_body_template") {
+            assignString(defaults.notificationBodyTemplate, value, key, false);
+        } else if (key == "thumbnail_timeout_ms") {
+            assignInt(defaults.thumbnailTimeoutMs, value, key, 0, kMaxThumbnailTimeoutMs);
+        } else if (key == "thumbnail_monitor") {
+            assignString(defaults.thumbnailMonitor, value, key, false);
+        } else if (key == "thumbnail_max_width") {
+            assignInt(defaults.thumbnailMaxWidth, value, key, 48, 1024);
+        } else if (key == "thumbnail_max_height") {
+            assignInt(defaults.thumbnailMaxHeight, value, key, 48, 1024);
+        } else if (key == "thumbnail_margin") {
+            assignInt(defaults.thumbnailMargin, value, key, 0, 512);
+        } else if (key == "thumbnail_rounding") {
+            assignInt(defaults.thumbnailRounding, value, key, 0, 128);
+        } else if (key == "thumbnail_opacity") {
+            assignInt(defaults.thumbnailOpacity, value, key, 0, 100);
+        } else if (key == "thumbnail_border_size") {
+            assignInt(defaults.thumbnailBorderSize, value, key, 0, 16);
+        } else if (key == "thumbnail_position") {
+            const std::string normalized = lowerAscii(value);
+            if (hyprcapture::validThumbnailPosition(normalized))
+                defaults.thumbnailPosition = normalized;
+            else
+                warn("thumbnail_position must be top_left, top_right, bottom_left or bottom_right; keeping previous value");
+        } else if (key == "thumbnail_border_color") {
+            if (value.size() > hyprcapture::kThumbnailColorMaxBytes) {
+                warn("thumbnail_border_color is longer than 64 bytes; keeping previous value");
+            } else {
+                if (!value.empty() && hyprcapture::normalizedThumbnailColor(value).empty())
+                    warn("thumbnail_border_color is invalid; the palette color will be used");
+                defaults.thumbnailBorderColor = value;
+            }
+        } else if (key == "thumbnail_animation") {
+            assignBool(defaults.thumbnailAnimation, value, key);
+        } else if (key == "watermark") {
+            if (assignString(defaults.watermark, value, key, false) && !defaults.watermark.empty() &&
+                !watermarkConfigDisabled(defaults.watermark) && !watermarkConfigBuiltin(defaults.watermark)) {
+                const auto watermarkPath = hyprcapture::expandUserPath(defaults.watermark);
+                std::error_code existsError;
+                const bool exists = std::filesystem::exists(watermarkPath, existsError);
+                if (existsError) {
+                    warn("cannot access watermark file '" + defaults.watermark + "': " + existsError.message());
+                } else if (!exists) {
+                    warn("watermark file '" + defaults.watermark + "' does not exist; no watermark will be drawn");
+                } else if (lowerAscii(watermarkPath.extension().string()) == ".svg") {
+                    warn("external SVG watermark files are ignored; no watermark will be drawn");
+                }
+            }
+        } else if (key == "watermark_position") {
+            const auto first = hyprcapture::parseWatermarkPosition(value, hyprcapture::WatermarkPosition::UpLeft);
+            const auto second = hyprcapture::parseWatermarkPosition(value, hyprcapture::WatermarkPosition::DownRight);
+            if (first != second)
+                warn("watermark_position is invalid; keeping previous value");
+            else
+                defaults.watermarkPosition = first;
+        } else if (key == "watermark_width") {
+            assignString(defaults.watermarkWidth, value, key, false);
+        } else if (key == "watermark_offset") {
+            assignString(defaults.watermarkOffset, value, key, false);
+        } else if (key == "include_cursor") {
+            warn("include_cursor is not supported on niri; keeping it off");
+        } else if (key == "remember_settings") {
+            warn("remember_settings is not supported on niri; keeping it off");
+        } else if (key == "notification_backend") {
+            warn("notification_backend is fixed to system on niri; ignoring");
+        } else if (key == "screenshot_mode" || key == "show_hdr_control" || key == "screenshot_format" ||
+                   key.starts_with("hdr_")) {
+            warn(std::string(key) + " is not supported on niri; ignoring");
+        } else if (key.starts_with("record_")) {
+            warn(std::string(key) + " is not supported on niri; ignoring");
+        } else {
+            warn("unknown key '" + key + "'; ignoring");
+        }
+    }
+
+    defaults = hyprcapture::normalizedThumbnailDefaults(std::move(defaults));
+    return finish();
+}
+
 bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
@@ -574,6 +1063,9 @@ int main(int argc, char** argv) {
         printUsage(argv[0]);
         return 0;
     }
+
+    hyprcapture::CaptureDefaults configDefaults;
+    ConfigWarningNotifier      configNotifier(loadLauncherConfig(configDefaults));
 
     hyprcapture::CaptureMode mode = hyprcapture::CaptureMode::Region;
     if (options.mode == "fullscreen") {
@@ -679,6 +1171,7 @@ int main(int argc, char** argv) {
     }
 
     hyprcapture::CaptureSession session;
+    session.defaults = std::move(configDefaults);
     session.id = hyprcapture::makeSessionId();
     session.regionCaptureAvailable = true;
     session.scrollSessionVersion = 0;
