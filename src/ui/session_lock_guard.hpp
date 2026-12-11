@@ -28,7 +28,7 @@ class SessionLockApplication : public QApplication {
 // A lock or lost compositor connection is terminal for this helper process.
 class SessionLockGuard : public QObject {
   public:
-    explicit SessionLockGuard(int fd, QObject* parent = nullptr);
+    explicit SessionLockGuard(int fd, bool requireChannel = true, QObject* parent = nullptr);
     ~SessionLockGuard() override;
     static int connectToCompositor();
     void setStartupControl(int fd) { m_startupFd = fd; }
@@ -39,6 +39,7 @@ class SessionLockGuard : public QObject {
   private:
     void cancel();
     int m_fd;
+    bool m_requireChannel;
     int m_startupFd = -1;
     bool m_cancelled = false;
     bool m_captureCancelled = false;

@@ -1006,7 +1006,10 @@ int main(int argc, char** argv) {
         {"record-active", "Show recording controls as active."},
     });
     parser.process(app);
-    hyprcapture::ui::SessionLockGuard sessionLock(hyprcapture::ui::SessionLockGuard::connectToCompositor());
+    const char* hyprlandInstance = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    const bool requireLockChannel = hyprlandInstance && *hyprlandInstance;
+    hyprcapture::ui::SessionLockGuard sessionLock(hyprcapture::ui::SessionLockGuard::connectToCompositor(),
+                                                  requireLockChannel);
     if (sessionLock.cancelled()) {
         qWarning("HyprCapture: unlocked compositor connection required");
         return 1;
