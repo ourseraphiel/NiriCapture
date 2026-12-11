@@ -281,8 +281,8 @@ No proxy settings are added or changed.
 
 ### Cache commands and immediate probes
 
-`hyprcapture-ocr` is a Qt-free companion installed beside `hyprcapture-shot` by
-CMake, Nix, and the Omarchy recipe. It manages both the detected request format
+`hyprcapture-ocr` is a Qt-free companion installed beside the capture helper by
+CMake and the Omarchy recipe. It manages both the detected request format
 and the 24-hour rejected-parameter flag in the cache file described above.
 
 ```sh

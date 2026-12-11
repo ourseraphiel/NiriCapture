@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='hyprcapture-optional-aec-') as folder:
     assert 'AEC components pending' in result.stderr
     assert (stage / 'licenses/opencv-LICENSE').read_bytes() == license_file.read_bytes()
     assert (stage / 'hyprcapture-install-aec').exists()
-    assert (stage / 'hyprcapture-aec-sources.json').read_bytes() == (repo / 'nix/aec-sources.json').read_bytes()
+    assert (stage / 'hyprcapture-aec-sources.json').read_bytes() == (repo / 'resources/aec/aec-sources.json').read_bytes()
     assert (stage / 'hyprcapture-prepare-aec-sources.cmake').exists()
     assert not (stage / 'hyprcapture-aec').exists()
 

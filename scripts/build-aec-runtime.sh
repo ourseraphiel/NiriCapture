@@ -2,7 +2,7 @@
 # Build-only tooling: installed AEC never needs Python or a compiler.
 set -euo pipefail
 scriptdir=$(cd -- "$(dirname -- "$0")" && pwd)
-manifest="$scriptdir/../nix/aec-sources.json"
+manifest="$scriptdir/../resources/aec/aec-sources.json"
 preparer="$scriptdir/prepare-aec-sources.cmake"
 if [[ ! -f $manifest ]]; then
     manifest="$scriptdir/hyprcapture-aec-sources.json"

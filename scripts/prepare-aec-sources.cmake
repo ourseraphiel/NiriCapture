@@ -1,4 +1,4 @@
-# Pre-seed every CPU TFLite dependency from the same manifest used by Nix.
+# Pre-seed every CPU TFLite dependency from the shared AEC source manifest.
 # No upstream FetchContent/ExternalProject download is needed after this step.
 cmake_minimum_required(VERSION 3.19)
 file(READ "${MANIFEST}" manifest)
