@@ -1,3 +1,3 @@
-[] port to lua
-[] make it work with screenland
-[] make a mode to let satty do post process and open satty in overlay, add to todo.
+# TODO moved
+
+The backlog lives in [`docs/todo.md`](docs/todo.md), with owners, status, and an order.

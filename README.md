@@ -207,6 +207,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The maintained backlog is in [`docs/todo.md`](docs/todo.md).
+
 Temporary capture artifacts and thumbnail/clipboard scratch files are written under a per-user private runtime directory such as `$XDG_RUNTIME_DIR/hyprcapture-$UID` or `/dev/shm/hyprcapture-$UID`, with `/tmp/hyprcapture-$UID` as fallback. Scratch files are owner-only.
 
 ## Troubleshooting
