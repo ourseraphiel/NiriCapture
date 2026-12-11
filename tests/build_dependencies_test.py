@@ -38,7 +38,7 @@ project(dependency-diagnostics NONE)
 list(PREPEND CMAKE_MODULE_PATH "{modules.as_posix()}")
 include("{(repo / 'cmake/Dependencies.cmake').as_posix()}")
 if(NOT TARGET PkgConfig::PULSE OR NOT TARGET PkgConfig::FFTW OR
-   NOT HYPR_DEPS_INCLUDE_DIRS STREQUAL "fixture-include")
+   (NIRICAPTURE_BUILD_PLUGIN AND NOT HYPR_DEPS_INCLUDE_DIRS STREQUAL "fixture-include"))
   message(FATAL_ERROR "Dependency results were lost outside the checker")
 endif()
 """)
@@ -62,7 +62,7 @@ endif()
         if expected:
             assert result.returncode != 0, output
             assert "HyprCapture: missing required build dependencies:" in output, output
-            assert "hyprpm update -v" in output, output
+            assert "See README.md: Dependencies." in output, output
             for value in expected:
                 assert value in output, output
         else:

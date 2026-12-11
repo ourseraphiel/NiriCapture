@@ -41,7 +41,7 @@ function(hyprcapture_build_opencv)
     FetchContent_Populate(hyprcapture_opencv)
   endif()
   # OpenCV initializes this legacy cache entry. Keep HyprCapture's existing
-  # executable layout, which is also used by hyprpm and Omarchy.
+  # executable layout for CMake installs and packaged builds.
   if(DEFINED CACHE{EXECUTABLE_OUTPUT_PATH})
     set(keep_executable_output_path TRUE)
   endif()

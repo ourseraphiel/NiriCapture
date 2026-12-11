@@ -73,7 +73,6 @@ if(_hyprcapture_missing)
     "Other distributions: install the matching development packages.\n"
     "For a custom prefix, set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH;\n"
     "OpenCV_DIR must point to the directory containing OpenCVConfig.cmake.\n"
-    "Hyprland headers must match the running compositor (hyprctl version).\n"
-    "See README.md: Dependencies and Troubleshoot hyprpm build failures.\n"
-    "When using hyprpm, run hyprpm update -v to display this report.")
+    "Hyprland headers must match the running compositor when the optional plugin is built.\n"
+    "See README.md: Dependencies.")
 endif()
