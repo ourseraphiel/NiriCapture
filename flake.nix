@@ -1,48 +1,33 @@
 {
-  description = "HyprCapture, a Hyprland screenshot and recording plugin";
+  description = "NiriCapture, screenshot capture and annotation for niri";
 
-  inputs = {
-    hyprland.url = "github:hyprwm/Hyprland/v0.57.2";
-    nixpkgs.follows = "hyprland/nixpkgs";
-    systems.follows = "hyprland/systems";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    {
-      self,
-      hyprland,
-      nixpkgs,
-      systems,
-      ...
-    }:
+    { self, nixpkgs, ... }:
     let
       inherit (nixpkgs) lib;
-      eachSystem = lib.genAttrs (import systems);
-      pkgsFor = eachSystem (
-        system:
-        import nixpkgs {
-          localSystem.system = system;
-          overlays = [
-            hyprland.overlays.hyprland-packages
-            self.overlays.default
-          ];
-        }
-      );
+      eachSystem = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      packageFor = system: nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { src = self; };
     in
     {
-      packages = eachSystem (system: {
-        default = pkgsFor.${system}.hyprcapture;
-        inherit (pkgsFor.${system}) hyprcapture;
-      });
+      packages = eachSystem (
+        system:
+        let
+          niricapture = packageFor system;
+        in
+        {
+          default = niricapture;
+          inherit niricapture;
+        }
+      );
 
       overlays.default = final: _prev: {
-        hyprcapture = final.callPackage ./nix/package.nix {
-          src = self;
-        };
+        niricapture = final.callPackage ./nix/package.nix { src = self; };
       };
 
       checks = eachSystem (system: {
-        inherit (self.packages.${system}) hyprcapture;
+        default = self.packages.${system}.niricapture;
       });
     };
 }
