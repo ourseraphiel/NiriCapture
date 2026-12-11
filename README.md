@@ -209,7 +209,7 @@ ctest --test-dir build --output-on-failure
 
 The maintained backlog is in [`docs/todo.md`](docs/todo.md).
 
-Temporary capture artifacts and thumbnail/clipboard scratch files are written under a per-user private runtime directory such as `$XDG_RUNTIME_DIR/hyprcapture-$UID` or `/dev/shm/hyprcapture-$UID`, with `/tmp/hyprcapture-$UID` as fallback. Scratch files are owner-only.
+`niricapture-launch` requires an absolute `$XDG_RUNTIME_DIR` and writes the capture artifact and `session.json` under `$XDG_RUNTIME_DIR/hyprcapture-$UID` with owner-only permissions. The UI may keep other short-lived scratch files there too, or fall back to `/dev/shm/hyprcapture-$UID` and `/tmp/hyprcapture-$UID` when `$XDG_RUNTIME_DIR` is unavailable. Scratch files are owner-only.
 
 ## Troubleshooting
 
