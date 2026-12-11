@@ -30,7 +30,7 @@ There are **no agentic replies or automated replies** in this repository. No bot
 - UI translations for English, Simplified and Traditional Chinese, Japanese, German, French, Spanish, and Korean
 - Optional launcher configuration file
 
-Not supported on niri yet: window capture, video/animation recording, HDR output, and scrolling screenshots.
+Not supported on niri yet: window capture, video/animation recording, HDR output, and scrolling screenshots. The launcher marks recording unavailable, so the overlay hides the Record control, and it keeps HDR controls hidden and cursor capture off.
 
 ## Requirements
 

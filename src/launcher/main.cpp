@@ -1174,12 +1174,15 @@ int main(int argc, char** argv) {
     session.defaults = std::move(configDefaults);
     session.id = hyprcapture::makeSessionId();
     session.regionCaptureAvailable = true;
+    // The niri launcher has no compositor plugin to service recording requests.
+    session.recordingAvailable = false;
     session.scrollSessionVersion = 0;
     session.defaults.mode = mode;
     session.defaults.inPlaceEditToolbar = options.editor;
     session.defaults.notificationBackend = hyprcapture::NotificationBackend::System;
     session.defaults.rememberSettings = false;
     session.defaults.includeCursor = false;
+    session.defaults.showHdrControl = false;
 
     hyprcapture::MonitorInfo monitor;
     monitor.name = niri.name;

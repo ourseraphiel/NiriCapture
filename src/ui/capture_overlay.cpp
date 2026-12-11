@@ -1598,6 +1598,7 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_recordError(source.m_recordError),
       m_sessionDecoded(source.m_sessionDecoded),
       m_regionCaptureAvailable(source.m_regionCaptureAvailable),
+      m_recordingAvailable(source.m_recordingAvailable),
       m_scrollSessionVersion(source.m_scrollSessionVersion),
       m_hymissionOverviewSession(source.m_hymissionOverviewSession),
       m_hymissionStageSession(source.m_hymissionStageSession),
@@ -1824,6 +1825,7 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         m_hdrNativeWarmup = hyprcapture::ui::HdrBackdrop::prewarm();
     }
     m_regionCaptureAvailable = decoded->regionCaptureAvailable;
+    m_recordingAvailable = decoded->recordingAvailable;
     m_scrollSessionVersion = decoded->scrollSessionVersion;
     m_defaults = decoded->defaults;
     m_mode = m_defaults.mode;
@@ -2825,7 +2827,8 @@ void CaptureOverlay::updateToolbarControlsForMode() {
     }
 
     if (m_recordToggle) {
-        const bool visible = !m_scrollResult && !hyprcapture::ui::shotResultEnabled();
+        const bool visible = !m_scrollResult && !hyprcapture::ui::shotResultEnabled() &&
+                             (m_recordingAvailable || m_recordActive);
         m_recordToggle->setVisible(visible);
         m_recordToggle->setFixedSize(visible ? QSize(36, 32) : QSize(0, 0));
     }

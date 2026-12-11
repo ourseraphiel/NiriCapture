@@ -484,6 +484,7 @@ std::string encodeSessionJson(const CaptureSession& session) {
         };
     }
     root["regionCaptureAvailable"] = session.regionCaptureAvailable;
+    root["recordingAvailable"] = session.recordingAvailable;
     root["scrollSessionVersion"] = session.scrollSessionVersion;
     if (session.cursorPosition)
         root["cursorPosition"] = pointJson(*session.cursorPosition);
@@ -573,6 +574,8 @@ std::optional<CaptureSession> decodeSessionJson(const std::string& json) {
     if (!intValue(root, "scrollSessionVersion", session.scrollSessionVersion, 0, 65535, false))
         return std::nullopt;
     if (!boolValue(root, "regionCaptureAvailable", session.regionCaptureAvailable, false))
+        return std::nullopt;
+    if (!boolValue(root, "recordingAvailable", session.recordingAvailable, false))
         return std::nullopt;
     if (!stringValue(root, "id", session.id, MAX_METADATA_STRING_BYTES) || session.id.empty())
         return std::nullopt;

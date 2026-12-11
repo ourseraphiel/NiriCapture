@@ -310,6 +310,7 @@ class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::Session
     QString                   m_recordError;
     bool                      m_sessionDecoded = false;
     bool                      m_regionCaptureAvailable = false;
+    bool                      m_recordingAvailable = true;
     int                       m_scrollSessionVersion = 0;
     hyprcapture::ui::ScrollCaptureController* m_scrollController = nullptr;
     bool                      m_hymissionOverviewSession = false;
