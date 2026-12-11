@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 option(BUILD_TESTING "Build the optional NiriCapture test suite" OFF)
-option(NIRICAPTURE_BUILD_PLUGIN "Build the Hyprland compositor plugin" ON)
+option(NIRICAPTURE_BUILD_PLUGIN "Build the Hyprland compositor plugin (upstream compatibility, off for niri)" OFF)
 include(CTest)
 include(GNUInstallDirs)
 
@@ -35,10 +35,13 @@ add_compile_options(
   --no-gnu-unique
 )
 
-add_executable(hyprcapture-shot src/shot/main.cpp)
-set_target_properties(hyprcapture-shot PROPERTIES AUTOMOC OFF)
-target_include_directories(hyprcapture-shot PRIVATE src)
-install(TARGETS hyprcapture-shot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(NIRICAPTURE_BUILD_PLUGIN)
+  # Hyprland-only CLI that talks to the plugin over the shot channel.
+  add_executable(hyprcapture-shot src/shot/main.cpp)
+  set_target_properties(hyprcapture-shot PROPERTIES AUTOMOC OFF)
+  target_include_directories(hyprcapture-shot PRIVATE src)
+  install(TARGETS hyprcapture-shot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 include(cmake/Ocr.cmake)
 # Native HDR presentation is independent of the SDR Qt raster backing store.
@@ -369,8 +372,10 @@ if(BUILD_TESTING)
     set_tests_properties(omarchy-aec-setup PROPERTIES TIMEOUT 10)
     add_test(NAME shot-helper COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_helper_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(shot-helper PROPERTIES TIMEOUT 30)
-    add_test(NAME shot-cli COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_cli_test.py $<TARGET_FILE:hyprcapture-shot>)
-    set_tests_properties(shot-cli PROPERTIES TIMEOUT 30)
+    if(NIRICAPTURE_BUILD_PLUGIN)
+      add_test(NAME shot-cli COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_cli_test.py $<TARGET_FILE:hyprcapture-shot>)
+      set_tests_properties(shot-cli PROPERTIES TIMEOUT 30)
+    endif()
     add_test(NAME session-startup-ui COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/session_startup_ui_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(session-startup-ui PROPERTIES TIMEOUT 40)
     add_test(NAME pin-launch COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/pin_launch_test.py $<TARGET_FILE:hyprcapture-ui>)

@@ -63,10 +63,10 @@ sudo pacman -S --needed cmake pkgconf gcc qt6-base qt6-svg layer-shell-qt \
 
 ## Build and install
 
-The niri build does not use the Hyprland compositor plugin, so disable it:
+The niri build does not use the Hyprland compositor plugin, and the plugin is off by default. The plugin sources stay in the tree so the fork can keep merging upstream changes; build them only with `-DNIRICAPTURE_BUILD_PLUGIN=ON`.
 
 ```sh
-cmake -S . -B build -DNIRICAPTURE_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 cmake --install build --prefix "$HOME/.local"
 ```
@@ -76,7 +76,7 @@ This installs `niricapture-launch`, `hyprcapture-ui`, and the helper binaries in
 For a development build without installing:
 
 ```sh
-cmake -S . -B build -DNIRICAPTURE_BUILD_PLUGIN=OFF
+cmake -S . -B build
 cmake --build build -j"$(nproc)"
 ./build/niricapture-launch
 ```
@@ -202,7 +202,7 @@ The annotation editor can run OCR on the captured image. Configure it through th
 Tests are optional and disabled by default:
 
 ```sh
-cmake -S . -B build -DNIRICAPTURE_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
