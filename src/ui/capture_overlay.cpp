@@ -1,6 +1,4 @@
 #include "ui/capture_output.hpp"
-#include "ui/shot_result.hpp"
-#include "shared/shot_options.hpp"
 #include "shared/thumbnail_config.hpp"
 #include "ui/timing.hpp"
 #include "ui/mapped_image.hpp"
@@ -536,109 +534,23 @@ bool writePrivateTextFile(const QString& path, const QByteArray& bytes) {
     return true;
 }
 
-QString compactProcessErrorText(const QByteArray& stderrData, const QByteArray& stdoutData, const QString& fallback) {
-    QString error = QString::fromUtf8(stderrData).trimmed();
-    if (error.isEmpty())
-        error = QString::fromUtf8(stdoutData).trimmed();
-    if (error.startsWith(QStringLiteral("[hyprcapture] ")))
-        error = error.mid(QStringLiteral("[hyprcapture] ").size()).trimmed();
-    if (error.isEmpty())
-        error = fallback;
-    return error.left(160);
-}
-
-bool hyprctlOutputHasError(const QByteArray& stderrData, const QByteArray& stdoutData) {
-    const QString stderrText = QString::fromUtf8(stderrData).trimmed();
-    const QString stdoutText = QString::fromUtf8(stdoutData).trimmed();
-    return stderrText.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive) ||
-        stdoutText.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive);
-}
-
-DispatchCommandResult evalHyprcaptureExpression(const QString& expression) {
-    const QString hyprctl = hyprcapture::ui::trustedSystemProgram(QStringLiteral("hyprctl"));
-    if (hyprctl.isEmpty() || expression.isEmpty())
-        return {.success = false, .error = QStringLiteral("hyprctl unavailable")};
-
-    QProcess process;
-    process.setProgram(hyprctl);
-    process.setArguments(QStringList{QStringLiteral("eval"), expression});
-    process.setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    process.start();
-    if (!process.waitForStarted(1000))
-        return {.success = false, .error = QStringLiteral("hyprctl start failed")};
-    if (!process.waitForFinished(5000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return {.success = false, .error = QStringLiteral("hyprctl timeout")};
-    }
-    const QByteArray stderrData = process.readAllStandardError();
-    const QByteArray stdoutData = process.readAllStandardOutput();
-    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && !hyprctlOutputHasError(stderrData, stdoutData))
-        return {.success = true};
-    return {.success = false, .error = compactProcessErrorText(stderrData, stdoutData, QStringLiteral("eval failed"))};
-}
-
-DispatchCommandResult runHymissionCaptureInputCommand(const QString& action, const QString& token) {
-    const QString hyprctl = hyprcapture::ui::trustedSystemProgram(QStringLiteral("hyprctl"));
-    if (hyprctl.isEmpty() || action.isEmpty() || token.isEmpty())
-        return {.success = false, .error = QStringLiteral("hyprctl unavailable")};
-
-    QProcess process;
-    process.setProgram(hyprctl);
-    process.setArguments(QStringList{QStringLiteral("hymission-capture-input"), action, token});
-    process.setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    process.start();
-    if (!process.waitForStarted(1000))
-        return {.success = false, .error = QStringLiteral("hyprctl start failed")};
-    if (!process.waitForFinished(1000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return {.success = false, .error = QStringLiteral("hyprctl timeout")};
-    }
-
-    const QByteArray stderrData = process.readAllStandardError();
-    const QByteArray stdoutData = process.readAllStandardOutput();
-    const QString    stdoutText = QString::fromUtf8(stdoutData).trimmed();
-    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && stdoutText.startsWith(QStringLiteral("ok")) &&
-        !hyprctlOutputHasError(stderrData, stdoutData))
-        return {.success = true};
-
-    return {.success = false, .error = compactProcessErrorText(stderrData, stdoutData, QStringLiteral("hymission capture input failed"))};
-}
-
-QString luaStringLiteral(const QString& value) {
-    const QJsonArray array{value};
-    const QString json = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
-    return json.size() >= 2 ? json.mid(1, json.size() - 2) : QStringLiteral("\"\"");
-}
-
-DispatchCommandResult evalHyprcaptureLuaFunction(const QString& function, const QString& argument = {}) {
-    if (function.isEmpty())
-        return {.success = false, .error = QStringLiteral("lua function missing")};
-
-    QString expression = QStringLiteral("hl.plugin.hyprcapture.%1(").arg(function);
-    if (!argument.isEmpty())
-        expression += luaStringLiteral(argument);
-    expression += QStringLiteral(")");
-    return evalHyprcaptureExpression(expression);
-}
-
 DispatchCommandResult dispatchRecordingStart(const QString& requestPath) {
     if (requestPath.isEmpty())
         return {.success = false, .error = QStringLiteral("record request missing")};
 
-    return evalHyprcaptureLuaFunction(QStringLiteral("record_start"), requestPath);
+    // Recording dispatch went through the Hyprland plugin; unavailable here.
+    return {.success = false, .error = QStringLiteral("recording unavailable")};
 }
 
 DispatchCommandResult dispatchWindowCapture(const QString& requestPath) {
     if (requestPath.isEmpty())
         return {.success = false, .error = QStringLiteral("window capture request missing")};
 
-    return evalHyprcaptureLuaFunction(QStringLiteral("window_capture"), requestPath);
+    return {.success = false, .error = QStringLiteral("window capture unavailable")};
 }
 
 DispatchCommandResult dispatchRecordingStop() {
-    return evalHyprcaptureLuaFunction(QStringLiteral("record_stop"));
+    return {.success = false, .error = QStringLiteral("recording unavailable")};
 }
 
 void cleanupArtifactFiles(const QStringList& paths) {
@@ -1548,8 +1460,7 @@ void InlineSelect::choose(const QString& text) {
         m_onChanged();
 }
 
-CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent,
-                               hyprcapture::ui::SessionLockGuard* lockGuard)
+CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent)
     : QMainWindow(parent), m_defaults(std::move(defaults)), m_mode(m_defaults.mode), m_quick(quick), m_record(record), m_recordActive(recordActive) {
     QElapsedTimer constructorTimer;
     constructorTimer.start();
@@ -1557,7 +1468,6 @@ CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick
     parseTimer.start();
     const std::string requestedLanguage = m_defaults.language;
     parseSessionJson(sessionJson);
-    if (hyprcapture::ui::shotResultEnabled()) hyprcapture::shot::applyOverrides(m_defaults);
     if (!requestedLanguage.empty() && requestedLanguage != "auto" && requestedLanguage != "system")
         m_defaults.language = requestedLanguage;
     hyprcapture::ui::installUiTranslations(qString(m_defaults.language));
@@ -1568,13 +1478,11 @@ CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick
         m_recordCodecAuto = false;
     }
     m_confirmBeforeCapture = m_defaults.confirmBeforeCapture && !m_defaults.inPlaceEditToolbar && !m_quick && !m_record && !m_recordActive;
-    beginHymissionCaptureInputSuppression();
     traceTiming(QStringLiteral("parse_session"), parseTimer.elapsed());
 
     QElapsedTimer preCaptureTimer;
     preCaptureTimer.start();
-    captureScreensBeforeOverlay(lockGuard);
-    if (lockGuard && lockGuard->cancelled()) return;
+    captureScreensBeforeOverlay();
     traceTiming(QStringLiteral("prepare_desktop"), preCaptureTimer.elapsed());
 
     if (!m_quick && m_hasHdrScreen && std::ranges::any_of(m_monitorArtifacts, [](const auto& artifact) { return !artifact.hdrImage.isNull(); })) {
@@ -1600,8 +1508,6 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_regionCaptureAvailable(source.m_regionCaptureAvailable),
       m_recordingAvailable(source.m_recordingAvailable),
       m_scrollSessionVersion(source.m_scrollSessionVersion),
-      m_hymissionOverviewSession(source.m_hymissionOverviewSession),
-      m_hymissionStageSession(source.m_hymissionStageSession),
       m_confirmBeforeCapture(source.m_confirmBeforeCapture),
       m_overlayActive(active),
       m_cursorLogicalPosition(source.m_cursorLogicalPosition),
@@ -1692,25 +1598,6 @@ CaptureOverlay::~CaptureOverlay() {
     for (auto* process : findChildren<QProcess*>())
         process->disconnect(this);
     if (m_meterProcess) { m_meterProcess->disconnect(this); m_meterProcess->kill(); m_meterProcess->waitForFinished(1000); }
-    endHymissionCaptureInputSuppression();
-}
-
-void CaptureOverlay::abortForSessionLock() {
-    m_captureAborted = true;
-    invalidateHdrEditBase();
-    m_finishing = true;
-    clearPendingConfirm();
-    m_dragStart = {};
-    m_dragEnd = {};
-    if (m_scrollController) {
-        auto* controller = std::exchange(m_scrollController, nullptr);
-        controller->disconnect(this);
-        delete controller; // Stop/join the stitch worker, without finish/export.
-    }
-    m_scrolling = false;
-    endHymissionCaptureInputSuppression();
-    setEnabled(false);
-    hide();
 }
 
 QScreen* CaptureOverlay::overlayScreen() const {
@@ -1891,15 +1778,8 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         artifact.fullscreen = info.fullscreen;
         artifact.visibleGeometry = protocolRect(info.visibleGeometry);
         artifact.fullGeometry = protocolRect(info.fullGeometry);
-        if (info.selectionGeometry) {
+        if (info.selectionGeometry)
             artifact.selectionGeometry = protocolRect(*info.selectionGeometry);
-            if (artifact.selectionGeometry.isValid()) {
-                if (artifact.stagePreview)
-                    m_hymissionStageSession = true;
-                else
-                    m_hymissionOverviewSession = true;
-            }
-        }
         if (info.selectionClipGeometry)
             artifact.selectionClipGeometry = protocolRect(*info.selectionClipGeometry);
         artifact.rounding = info.rounding;
@@ -1919,7 +1799,7 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
     cleanupArtifactFiles(artifactFiles);
 }
 
-void CaptureOverlay::captureScreensBeforeOverlay(hyprcapture::ui::SessionLockGuard* lockGuard) {
+void CaptureOverlay::captureScreensBeforeOverlay() {
     if (!m_desktopGeometry.isValid())
         for (const auto* screen : QGuiApplication::screens())
             m_desktopGeometry = m_desktopGeometry.united(screen->geometry());
@@ -1932,7 +1812,6 @@ void CaptureOverlay::captureScreensBeforeOverlay(hyprcapture::ui::SessionLockGua
     if (!m_monitorArtifacts.empty())
         return;
 
-    if (lockGuard && lockGuard->cancelled()) return;
     const QString grimProgram = hyprcapture::ui::trustedSystemProgram(QStringLiteral("grim"));
     QProcess      grim;
     const auto terminateGrim = [&] {
@@ -1948,19 +1827,16 @@ void CaptureOverlay::captureScreensBeforeOverlay(hyprcapture::ui::SessionLockGua
     bool finished = false;
     if (!grimProgram.isEmpty()) {
         QDeadlineTimer deadline(1500);
-        // The helper is still constructing the overlay. Poll the lock fd
-        // directly while waiting, without pumping unrelated widget events.
+        // The helper is still constructing the overlay. Poll briefly
+        // without pumping unrelated widget events.
         while (!deadline.hasExpired() && grim.state() != QProcess::NotRunning) {
-            if (lockGuard && lockGuard->cancelled()) return;
             finished = grim.waitForFinished(std::min<qint64>(20, deadline.remainingTime()));
         }
     }
-    if (lockGuard && lockGuard->cancelled()) return;
     if (finished && grim.exitStatus() == QProcess::NormalExit && grim.exitCode() == 0) {
         QImage grimImage;
         if (grimImage.loadFromData(grim.readAllStandardOutput(), "PNG") && !grimImage.isNull()) {
             const QImage converted = grimImage.convertToFormat(QImage::Format_RGBA8888);
-            if (lockGuard && lockGuard->cancelled()) return;
             if (imageSizeWithinBounds(converted.size())) {
                 m_desktopImage = converted;
                 return;
@@ -1979,9 +1855,7 @@ void CaptureOverlay::captureScreensBeforeOverlay(hyprcapture::ui::SessionLockGua
     QPainter painter(&m_desktopImage);
     const auto screens = QGuiApplication::screens();
     for (auto* screen : screens) {
-        if (lockGuard && lockGuard->cancelled()) return;
         const QPixmap pixmap = screen->grabWindow(0);
-        if (lockGuard && lockGuard->cancelled()) return;
         if (pixmap.isNull())
             continue;
         const QRect target = logicalRectToOutputRect(screen->geometry(), m_desktopGeometry, scale, scale).intersected(m_desktopImage.rect());
@@ -2217,13 +2091,11 @@ void CaptureOverlay::buildToolbar() {
     m_recordToggle->setChecked(m_record || m_recordActive);
     layout->addWidget(m_recordToggle);
     connect(m_recordToggle, &QPushButton::clicked, this, [this] {
-        if (hyprcapture::ui::shotResultEnabled()) { m_recordToggle->setChecked(false); return; }
         if (m_recordActive) {
             m_recordToggle->setChecked(true);
             if (stopRecording()) {
                 emit finishingStarted();
                 fadeOutThen([this] {
-                    endHymissionCaptureInputSuppression();
                     qApp->quit();
                 });
             }
@@ -2827,8 +2699,7 @@ void CaptureOverlay::updateToolbarControlsForMode() {
     }
 
     if (m_recordToggle) {
-        const bool visible = !m_scrollResult && !hyprcapture::ui::shotResultEnabled() &&
-                             (m_recordingAvailable || m_recordActive);
+        const bool visible = !m_scrollResult && (m_recordingAvailable || m_recordActive);
         m_recordToggle->setVisible(visible);
         m_recordToggle->setFixedSize(visible ? QSize(36, 32) : QSize(0, 0));
     }
@@ -3510,11 +3381,6 @@ void CaptureOverlay::paintCursorSnapshot(QPainter& painter, const QRect& outputR
 }
 
 bool CaptureOverlay::eventFilter(QObject* watched, QEvent* event) {
-    if (hyprcapture::ui::shotResultEnabled() && event->type() == QEvent::MouseButtonPress &&
-        static_cast<QMouseEvent*>(event)->button() == Qt::RightButton) {
-        cancelCapture();
-        return true;
-    }
     if (m_firstEditorPaintPending && event->type() == QEvent::Paint && watched->objectName() == "annotationCanvas") {
         m_firstEditorPaintPending = false;
         traceTiming(QStringLiteral("overlay.editor_first_paint_begin native=%1 hdr_pending=%2")
@@ -3708,10 +3574,6 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
 }
 
 void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
-    if (hyprcapture::ui::shotResultEnabled() && event->button() == Qt::RightButton && !m_finishing) {
-        cancelCapture();
-        return;
-    }
     if (m_editing || m_finishing)
         return;
     if (!requestActivation())
@@ -4343,31 +4205,6 @@ bool CaptureOverlay::hasOverviewSelectionGeometry(const WindowArtifact& window) 
 bool CaptureOverlay::selectedWindowUsesOverviewSelection() const {
     const auto* window = selectedWindow();
     return window && hasOverviewSelectionGeometry(*window);
-}
-
-void CaptureOverlay::beginHymissionCaptureInputSuppression() {
-    if ((!m_hymissionOverviewSession && !m_hymissionStageSession) || m_hymissionCaptureInputSuppressed || !m_hymissionCaptureInputToken.isEmpty())
-        return;
-
-    m_hymissionCaptureInputToken =
-        QStringLiteral("hyprcapture-%1-%2").arg(QCoreApplication::applicationPid()).arg(QDateTime::currentMSecsSinceEpoch());
-    const auto result = runHymissionCaptureInputCommand(QStringLiteral("begin"), m_hymissionCaptureInputToken);
-    if (result.success) {
-        m_hymissionCaptureInputSuppressed = true;
-        return;
-    }
-
-    m_hymissionCaptureInputToken.clear();
-}
-
-void CaptureOverlay::endHymissionCaptureInputSuppression() {
-    if (!m_hymissionCaptureInputSuppressed || m_hymissionCaptureInputToken.isEmpty())
-        return;
-
-    const QString token = m_hymissionCaptureInputToken;
-    m_hymissionCaptureInputSuppressed = false;
-    m_hymissionCaptureInputToken.clear();
-    (void)runHymissionCaptureInputCommand(QStringLiteral("end"), token);
 }
 
 double CaptureOverlay::windowFrameRadius(const WindowArtifact& window, bool selection) const {
@@ -5178,7 +5015,6 @@ void CaptureOverlay::startPreparedRecording(const QString& requestPath) {
             return;
         }
         traceTiming(QStringLiteral("record_start"));
-        endHymissionCaptureInputSuppression();
         qApp->quit();
     });
 }
@@ -5204,7 +5040,6 @@ void CaptureOverlay::launchRecordingCountdown(const QString& requestPath) {
     }
 
     traceTiming(QStringLiteral("record_countdown_start"));
-    endHymissionCaptureInputSuppression();
     qApp->quit();
 }
 
@@ -5269,7 +5104,7 @@ QImage CaptureOverlay::renderScrollResultImage(bool hdr) {
 
 void CaptureOverlay::beginScrollCapture() {
     ScopedUiTiming timing("overlay.scroll_prepare");
-    if(m_scrollController || m_scrolling || !m_editing || !m_editor || m_scrollResult || m_scrollSessionVersion<1 || m_hymissionOverviewSession ||
+    if(m_scrollController || m_scrolling || !m_editing || !m_editor || m_scrollResult || m_scrollSessionVersion<1 ||
        (selectedWindow() && selectedWindow()->stagePreview)) return;
     auto beforeCapture=std::make_shared<QRect>(m_editImageRect);
     QRect capture=m_editImageRect;
@@ -5301,7 +5136,7 @@ void CaptureOverlay::beginScrollCapture() {
         m_scrolling=true; m_pendingConfirm=false; m_dragging=false;
         hideOptionPopups(); m_toolbar->hide();
         m_editor->setRegionResizeBounds({}); m_editImageRect=capture;
-        endHymissionCaptureInputSuppression(); emit scrollingChanged(true); update(); controller->raise();
+        emit scrollingChanged(true); update(); controller->raise();
     });
     connect(controller,&hyprcapture::ui::ScrollCaptureController::completed,this,[this,controller](const QImage& image) {
         const QRect start=QRect(mapFromGlobal(controller->previewGeometry().topLeft()),controller->previewGeometry().size());
@@ -5448,7 +5283,7 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     if (!m_editor) {
         m_editor = new AnnotationEditor(this);
         m_editor->setObjectName("inPlaceEditor");
-        m_editor->setOcrConfig(m_defaults.ocr, m_defaults.notificationBackend, !hyprcapture::ui::shotResultEnabled());
+        m_editor->setOcrConfig(m_defaults.ocr, true);
         if (auto* canvas = m_editor->findChild<QWidget*>("annotationCanvas")) canvas->installEventFilter(this);
         connect(m_editor, &AnnotationEditor::previewChanged, this, [this] {
             m_hdrEditPreviewDirty = true;
@@ -5765,14 +5600,7 @@ void CaptureOverlay::renderAndSaveCapture() {
     auto image = edited ? m_editedOutput : renderResultImage();
     traceTiming(QStringLiteral("render_result"), renderTimer.elapsed());
     if (image.isNull()) {
-        if (hyprcapture::ui::shotResultEnabled()) {
-            hyprcapture::ui::finishShotResult(2, {}, QStringLiteral("could not render screenshot"));
-            endHymissionCaptureInputSuppression();
-            qApp->quit();
-            return;
-        }
         m_finishing = false;
-        endHymissionCaptureInputSuppression();
         if (isVisible())
             updateStatus();
         else
@@ -5805,13 +5633,6 @@ void CaptureOverlay::renderAndSaveCapture() {
     if (!edited)
         hyprcapture::ui::applyWatermark(image, m_defaults);
     traceTiming(QStringLiteral("apply_watermark"), watermarkTimer.elapsed());
-
-    if (hyprcapture::ui::shotResultEnabled()) {
-        hyprcapture::ui::finishShotResult(0, image);
-        endHymissionCaptureInputSuppression();
-        qApp->quit();
-        return;
-    }
 
     const auto filenameMetadata = resolvedFilenameMetadata();
     const QString plannedOutputPath = plannedCaptureOutputPath(m_defaults,
@@ -5944,13 +5765,12 @@ void CaptureOverlay::saveImage(const QImage& image,
             }
             const auto complete = [self = overlay.data(), image, hdrImage, result, thumbnailStarted, defaults, mode,
                                    filenameMetadata, savedScreens, extraScreenFailed] {
-                self->endHymissionCaptureInputSuppression();
                 if (defaults.save)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, result->savedPath);
                 for (const auto& path : savedScreens)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, path);
                 if (extraScreenFailed)
-                    hyprcapture::ui::showNotification(defaults.notificationBackend, tr("HyprCapture"), tr("Could not save one or more monitor images."));
+                    hyprcapture::ui::showNotification(tr("HyprCapture"), tr("Could not save one or more monitor images."));
                 if (result->showThumbnail && !thumbnailStarted)
                     self->showThumbnail(defaults.screenshotFormat == "heic" ? saveThumbnailPreview(image, self->m_defaults) : result->savedPath,
                                         result->savedPath, result->restoreClipboardPath, hdrImage, image);
@@ -6020,11 +5840,9 @@ void CaptureOverlay::showThumbnail(const QString& previewPath, const QString& ta
             if (!path.isEmpty()) QFile::remove(path);
     }
     traceTiming(QStringLiteral("thumbnail_started"));
-    endHymissionCaptureInputSuppression();
 }
 
 void CaptureOverlay::cancelCapture() {
-    if (hyprcapture::ui::shotResultEnabled()) hyprcapture::ui::finishShotResult(1);
     invalidateHdrEditBase();
     m_finishing = true;
     if (m_editing && m_editor) {
@@ -6033,7 +5851,6 @@ void CaptureOverlay::cancelCapture() {
     }
     emit finishingStarted();
     fadeOutThen([this] {
-        endHymissionCaptureInputSuppression();
         qApp->quit();
     });
 }

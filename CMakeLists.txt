@@ -6,7 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 option(BUILD_TESTING "Build the optional NiriCapture test suite" OFF)
-option(NIRICAPTURE_BUILD_PLUGIN "Build the Hyprland compositor plugin (upstream compatibility, off for niri)" OFF)
 include(CTest)
 include(GNUInstallDirs)
 
@@ -34,14 +33,6 @@ add_compile_options(
   -Wno-pointer-arith
   --no-gnu-unique
 )
-
-if(NIRICAPTURE_BUILD_PLUGIN)
-  # Hyprland-only CLI that talks to the plugin over the shot channel.
-  add_executable(hyprcapture-shot src/shot/main.cpp)
-  set_target_properties(hyprcapture-shot PROPERTIES AUTOMOC OFF)
-  target_include_directories(hyprcapture-shot PRIVATE src)
-  install(TARGETS hyprcapture-shot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-endif()
 
 include(cmake/Ocr.cmake)
 # Native HDR presentation is independent of the SDR Qt raster backing store.
@@ -98,7 +89,6 @@ add_executable(hyprcapture-ui
   src/audio/echo_source.cpp
   src/audio/aec_policy.cpp
   src/ui/main.cpp
-  src/ui/session_lock_guard.cpp
   src/ui/clipboard_utils.cpp
   src/ui/capture_overlay.cpp
   src/ui/scroll_stitcher.cpp
@@ -197,9 +187,6 @@ if(BUILD_TESTING)
   # Explicit opt-in nested fixture; the live harness never selects host IPC.
   add_executable(hyprcapture-fullscreen-window-fixture tests/fullscreen_window_fixture.cpp)
   target_link_libraries(hyprcapture-fullscreen-window-fixture PRIVATE Qt6::Widgets)
-  add_executable(hyprcapture-session-lock-test tests/session_lock_test.cpp)
-  target_include_directories(hyprcapture-session-lock-test PRIVATE src)
-  add_test(NAME session-lock COMMAND hyprcapture-session-lock-test)
   add_library(hyprcapture-fake-tflite SHARED tests/aec_fake_tflite.cpp)
   add_executable(hyprcapture-aec-spa-test tests/aec_spa_test.cpp)
   target_link_libraries(hyprcapture-aec-spa-test PRIVATE PkgConfig::PIPEWIRE ${CMAKE_DL_LIBS})
@@ -213,11 +200,6 @@ if(BUILD_TESTING)
   target_link_libraries(hyprcapture-aec-policy-test PRIVATE Qt6::Core)
   add_test(NAME aec-policy COMMAND hyprcapture-aec-policy-test)
   find_package(Qt6 REQUIRED COMPONENTS Test)
-  add_executable(hyprcapture-session-lock-guard-test tests/session_lock_guard_test.cpp src/ui/session_lock_guard.cpp)
-  target_include_directories(hyprcapture-session-lock-guard-test PRIVATE src)
-  target_link_libraries(hyprcapture-session-lock-guard-test PRIVATE Qt6::Widgets LayerShellQt::Interface)
-  add_test(NAME session-lock-guard COMMAND hyprcapture-session-lock-guard-test)
-  set_tests_properties(session-lock-guard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_LINUX_ACCESSIBILITY_ALWAYS_ON=0;DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/hyprcapture-tests-no-bus" TIMEOUT 10)
   add_executable(hyprcapture-annotation-editor-test tests/annotation_editor_test.cpp src/ui/annotation_editor.cpp)
   target_include_directories(hyprcapture-annotation-editor-test PRIVATE src)
   target_link_libraries(hyprcapture-annotation-editor-test PRIVATE Qt6::Widgets Qt6::Test Qt6::Svg)
@@ -284,14 +266,6 @@ if(BUILD_TESTING)
     set_tests_properties(aec-source-pins PROPERTIES TIMEOUT 45)
     add_test(NAME recording-permissions COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/recording_permissions_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(recording-permissions PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
-    add_test(NAME shot-helper COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_helper_test.py $<TARGET_FILE:hyprcapture-ui>)
-    set_tests_properties(shot-helper PROPERTIES TIMEOUT 30)
-    if(NIRICAPTURE_BUILD_PLUGIN)
-      add_test(NAME shot-cli COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_cli_test.py $<TARGET_FILE:hyprcapture-shot>)
-      set_tests_properties(shot-cli PROPERTIES TIMEOUT 30)
-    endif()
-    add_test(NAME session-startup-ui COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/session_startup_ui_test.py $<TARGET_FILE:hyprcapture-ui>)
-    set_tests_properties(session-startup-ui PROPERTIES TIMEOUT 40)
     add_test(NAME pin-launch COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/pin_launch_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(pin-launch PROPERTIES TIMEOUT 20)
     add_test(NAME aec-ui-feedback COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/aec_ui_feedback_test.py $<TARGET_FILE:hyprcapture-sound-ui-test>)
@@ -369,15 +343,6 @@ if(BUILD_TESTING)
   target_compile_options(hyprcapture-screenshot-notification-test PRIVATE -UNDEBUG)
   add_test(NAME screenshot-notification COMMAND hyprcapture-screenshot-notification-test)
   set_tests_properties(screenshot-notification PROPERTIES TIMEOUT 10)
-
-  add_executable(hyprcapture-shot-channel-test tests/shot_channel_test.cpp)
-  set_target_properties(hyprcapture-shot-channel-test PROPERTIES AUTOMOC OFF)
-  target_include_directories(hyprcapture-shot-channel-test PRIVATE src)
-  add_test(NAME shot-channel COMMAND hyprcapture-shot-channel-test)
-  add_executable(hyprcapture-session-startup-test tests/session_startup_test.cpp)
-  target_include_directories(hyprcapture-session-startup-test PRIVATE src)
-  add_test(NAME session-startup COMMAND hyprcapture-session-startup-test)
-  set_tests_properties(session-startup PROPERTIES TIMEOUT 10)
 
   add_executable(hyprcapture-supervised-process-test
     tests/supervised_process_test.cpp
@@ -497,7 +462,7 @@ endif()
 foreach(hdr_target IN LISTS hdr_targets)
   get_target_property(hdr_sources ${hdr_target} SOURCES)
   if("src/ui/capture_overlay.cpp" IN_LIST hdr_sources)
-    target_sources(${hdr_target} PRIVATE src/ui/capture_output.cpp src/ui/shot_result.cpp)
+    target_sources(${hdr_target} PRIVATE src/ui/capture_output.cpp)
   endif()
   if("src/ui/annotation_editor.cpp" IN_LIST hdr_sources)
     if(hdr_target STREQUAL "hyprcapture-in-place-editor-test")

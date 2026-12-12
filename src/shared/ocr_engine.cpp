@@ -200,10 +200,6 @@ OcrResponse readPaddle(const std::filesystem::path& file) {
 }
 } // namespace
 
-detail::OcrProcessOutput detail::ocrReadHyprlandOption(std::string_view name) {
-    return run({"hyprctl", "getoption", "-j", std::string(name)}, std::chrono::seconds(5), {});
-}
-
 OcrCommand splitOcrCommand(std::string_view command, std::string_view image) {
     if (command.size() > 65536 || command.find('\0') != command.npos || image.find('\0') != image.npos)
         return {{}, "ocr_command is too long or contains NUL"};

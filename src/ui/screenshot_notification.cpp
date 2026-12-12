@@ -38,21 +38,6 @@ bool launchNotification(const QString& program, const QStringList& arguments, in
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
-bool showHyprlandNotification(const QString& title, const QString& body, int deliveryTimeoutMs) {
-    QString message = title;
-    if (!body.isEmpty()) {
-        if (!message.isEmpty())
-            message += QLatin1Char('\n');
-        message += body;
-    }
-    return launchNotification(trustedSystemProgram(QStringLiteral("hyprctl")),
-                              {QStringLiteral("notify"),
-                               QStringLiteral("0"),
-                               QString::number(kNotificationTimeoutMs),
-                               QStringLiteral("rgb(33cc4d)"),
-                               message}, deliveryTimeoutMs);
-}
-
 bool showSystemNotification(const QString& title, const QString& body, const QString& imagePath, int deliveryTimeoutMs) {
     QStringList arguments{
         QStringLiteral("--app-name=HyprCapture"),
@@ -73,10 +58,8 @@ bool showSystemNotification(const QString& title, const QString& body, const QSt
 
 } // namespace
 
-bool showNotification(NotificationBackend backend, const QString& title, const QString& body, const QString& imagePath, int deliveryTimeoutMs) {
-    if (backend == NotificationBackend::System && showSystemNotification(title, body, imagePath, deliveryTimeoutMs))
-        return true;
-    return showHyprlandNotification(title, body, deliveryTimeoutMs);
+bool showNotification(const QString& title, const QString& body, const QString& imagePath, int deliveryTimeoutMs) {
+    return showSystemNotification(title, body, imagePath, deliveryTimeoutMs);
 }
 
 bool showScreenshotNotification(const CaptureDefaults& defaults,
@@ -100,7 +83,7 @@ bool showScreenshotNotification(const CaptureDefaults& defaults,
                                                                                    fileInfo.fileName().toStdString(),
                                                                                    savedPath.toStdString()));
 
-    return showNotification(defaults.notificationBackend, title, body, savedPath);
+    return showNotification(title, body, savedPath);
 }
 
 } // namespace hyprcapture::ui

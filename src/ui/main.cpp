@@ -1,5 +1,3 @@
-#include "shared/session_startup.hpp"
-#include "ui/shot_result.hpp"
 #include "shared/protocol.hpp"
 #include "ui/timing.hpp"
 #include "audio/helper.hpp"
@@ -13,7 +11,6 @@
 #include "ui/i18n.hpp"
 #include "ui/pinned_image.hpp"
 #include "ui/hdr_backdrop.hpp"
-#include "ui/session_lock_guard.hpp"
 #include "ui/screenshot_notification.hpp"
 
 #include <LayerShellQt/Shell>
@@ -157,72 +154,14 @@ struct DispatchCommandResult {
     QString error;
 };
 
-QString compactProcessErrorText(const QByteArray& stderrData, const QByteArray& stdoutData, const QString& fallback) {
-    QString error = QString::fromUtf8(stderrData).trimmed();
-    if (error.isEmpty())
-        error = QString::fromUtf8(stdoutData).trimmed();
-    if (error.startsWith(QStringLiteral("[hyprcapture] ")))
-        error = error.mid(QStringLiteral("[hyprcapture] ").size()).trimmed();
-    if (error.isEmpty())
-        error = fallback;
-    return error.left(160);
-}
-
-bool hyprctlOutputHasError(const QByteArray& stderrData, const QByteArray& stdoutData) {
-    const QString stderrText = QString::fromUtf8(stderrData).trimmed();
-    const QString stdoutText = QString::fromUtf8(stdoutData).trimmed();
-    return stderrText.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive) ||
-        stdoutText.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive);
-}
-
-DispatchCommandResult runHyprctl(const QStringList& args, const QString& fallbackError) {
-    const QString hyprctl = hyprcapture::ui::trustedSystemProgram(QStringLiteral("hyprctl"));
-    if (hyprctl.isEmpty())
-        return {.success = false, .error = QStringLiteral("hyprctl unavailable")};
-
-    QProcess process;
-    process.setProgram(hyprctl);
-    process.setArguments(args);
-    process.setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    process.start();
-    if (!process.waitForStarted(1000))
-        return {.success = false, .error = QStringLiteral("hyprctl start failed")};
-    if (!process.waitForFinished(5000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return {.success = false, .error = QStringLiteral("hyprctl timeout")};
-    }
-    const QByteArray stderrData = process.readAllStandardError();
-    const QByteArray stdoutData = process.readAllStandardOutput();
-    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && !hyprctlOutputHasError(stderrData, stdoutData))
-        return {.success = true};
-    return {.success = false, .error = compactProcessErrorText(stderrData, stdoutData, fallbackError)};
-}
-
-QString luaStringLiteral(const QString& value) {
-    const QJsonArray array{value};
-    const QString json = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
-    return json.size() >= 2 ? json.mid(1, json.size() - 2) : QStringLiteral("\"\"");
-}
-
-DispatchCommandResult evalHyprcaptureLuaFunction(const QString& function, const QString& argument = {}) {
-    if (function.isEmpty())
-        return {.success = false, .error = QStringLiteral("lua function missing")};
-
-    QString expression = QStringLiteral("hl.plugin.hyprcapture.%1(").arg(function);
-    if (!argument.isEmpty())
-        expression += luaStringLiteral(argument);
-    expression += QStringLiteral(")");
-    return runHyprctl(QStringList{QStringLiteral("eval"), expression}, QStringLiteral("eval failed"));
-}
-
 DispatchCommandResult dispatchRecordingStart(const QString& requestPath) {
     if (requestPath.isEmpty())
         return {.success = false, .error = QStringLiteral("record request missing")};
     if (!hyprcapture::ui::isPrivateRuntimeFile(requestPath, MAX_RECORD_REQUEST_BYTES))
         return {.success = false, .error = QStringLiteral("invalid record request")};
 
-    return evalHyprcaptureLuaFunction(QStringLiteral("record_start"), requestPath);
+    // Recording dispatch went through the Hyprland plugin; unavailable here.
+    return {.success = false, .error = QStringLiteral("recording unavailable")};
 }
 
 class RecordingCountdownDisplay final : public QWidget {
@@ -693,7 +632,7 @@ int showRecordingResult(const hyprcapture::CaptureDefaults& defaults, const QStr
 void reportTranscodeFailure(const hyprcapture::CaptureDefaults& defaults, const QString& inputPath, const QString& reason) {
     const QString message = QStringLiteral("APNG conversion failed: %1. Recording retained at: %2").arg(reason, inputPath);
     qWarning().noquote() << message;
-    hyprcapture::ui::showNotification(defaults.notificationBackend, QStringLiteral("APNG conversion failed"), message, {}, 1000);
+    hyprcapture::ui::showNotification(QStringLiteral("APNG conversion failed"), message, {}, 1000);
 }
 
 struct TranscodeState {
@@ -881,7 +820,6 @@ int main(int argc, char** argv) {
     // This standalone helper owns its process policy, before Qt starts threads.
     // FFmpeg transcodes and every temporary/thumbnail writer inherit it.
     umask(0077);
-    if (hasArgument(argc, argv, "--shot-result-stdout")) hyprcapture::ui::enableShotResult(STDOUT_FILENO);
     if (argc > 1 && (std::string_view(argv[1]) == "--sound-meter" || std::string_view(argv[1]) == "--sound-list" || std::string_view(argv[1]) == "--sound-capture" || std::string_view(argv[1]) == "--sound-finalize"))
         return hyprcapture::audio::runHelper(argc, argv);
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
@@ -890,7 +828,7 @@ int main(int argc, char** argv) {
 #endif
 
     hyprcapture::ui::traceTiming(QStringLiteral("ui.entry"));
-    hyprcapture::ui::SessionLockApplication app(argc, argv);
+    QApplication app(argc, argv);
     QApplication::setApplicationName("hyprcapture-ui");
     hyprcapture::ui::traceTiming(QStringLiteral("ui.app_ready"));
 
@@ -903,7 +841,6 @@ int main(int argc, char** argv) {
         {"window-background", "Window background.", "background", "follow-system"},
         {"window-border", "Window border policy.", "policy", "keep"},
         {"window-shadow", "Window shadow policy.", "policy", "keep"},
-        {"notification-backend", "Notification backend: hyprland or system.", "backend", "system"},
         {"save", "Save output.", "0|1", "1"},
         {"clipboard", "Copy output.", "0|1", "1"},
         {"thumbnail", "Show thumbnail.", "0|1", "1"},
@@ -975,8 +912,6 @@ int main(int argc, char** argv) {
         {"watermark-offset", "Watermark x/y offset in pixels or percent.", "vec2", "0 0"},
         {"session-json", "Compositor session metadata.", "json", "{}"},
         {"session-json-file", "Private compositor session metadata file.", "path"},
-        {"shot-result-stdout", "Private blocking screenshot result socket on stdout."},
-        {"session-json-stdin", "Receive a private session filename from the compositor startup socket."},
         {"thumbnail-save-session", "Private capture settings for manual save.", "path"},
         {"thumbnail-save-sdr", "Full resolution SDR capture for manual save.", "path"},
         {"thumbnail-save-hdr", "Full resolution HDR capture for manual save.", "path"},
@@ -1006,16 +941,6 @@ int main(int argc, char** argv) {
         {"record-active", "Show recording controls as active."},
     });
     parser.process(app);
-    const char* hyprlandInstance = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
-    const bool requireLockChannel = hyprlandInstance && *hyprlandInstance;
-    hyprcapture::ui::SessionLockGuard sessionLock(hyprcapture::ui::SessionLockGuard::connectToCompositor(),
-                                                  requireLockChannel);
-    if (sessionLock.cancelled()) {
-        qWarning("HyprCapture: unlocked compositor connection required");
-        return 1;
-    }
-    if (hyprcapture::ui::shotResultEnabled())
-        hyprcapture::ui::setShotCancellationCheck([&] { return sessionLock.cancelled(); });
     hyprcapture::ui::installUiTranslations(parser.value("language"));
 
     if (parser.isSet("pin-image")) {
@@ -1134,8 +1059,6 @@ int main(int argc, char** argv) {
     defaults.windowBackground = hyprcapture::parseWindowBackground(parser.value("window-background").toStdString(), defaults.windowBackground);
     defaults.windowBorder = hyprcapture::parseDecorationPolicy(parser.value("window-border").toStdString(), defaults.windowBorder);
     defaults.windowShadow = hyprcapture::parseDecorationPolicy(parser.value("window-shadow").toStdString(), defaults.windowShadow);
-    defaults.notificationBackend =
-        hyprcapture::parseNotificationBackend(parser.value("notification-backend").toStdString(), defaults.notificationBackend);
     defaults.save = flagValue(parser, "save", defaults.save);
     defaults.clipboard = flagValue(parser, "clipboard", defaults.clipboard);
     defaults.showThumbnail = flagValue(parser, "thumbnail", defaults.showThumbnail);
@@ -1228,19 +1151,8 @@ int main(int argc, char** argv) {
 
     QString sessionJson = parser.value("session-json");
     QString sessionPath = parser.value("session-json-file");
-    if (parser.isSet("session-json-stdin")) {
-        hyprcapture::ui::ScopedUiTiming waitTiming(QStringLiteral("ui.session_wait"));
-        const auto received = hyprcapture::receiveStartupPath(STDIN_FILENO);
-        if (!received) {
-            qWarning("HyprCapture: compositor session startup failed or timed out");
-            return 1;
-        }
-        sessionPath = QString::fromStdString(*received);
-        sessionLock.setStartupControl(STDIN_FILENO);
-        if (sessionLock.cancelled() && !hyprcapture::ui::shotResultEnabled()) return 0;
-    }
     // The snapshot must already be frozen before dismissing any countdown.
-    if (!hyprcapture::ui::shotResultEnabled()) cancelRecordingCountdown();
+    cancelRecordingCountdown();
     if (!sessionPath.isEmpty()) {
         QFile file(sessionPath);
         const bool loaded = hyprcapture::ui::isPrivateRuntimeFile(sessionPath, MAX_SESSION_JSON_BYTES) && file.open(QIODevice::ReadOnly);
@@ -1248,29 +1160,11 @@ int main(int argc, char** argv) {
             sessionJson = QString::fromUtf8(file.readAll());
         if (hyprcapture::ui::isPrivateRuntimePath(sessionPath))
             QFile::remove(sessionPath);
-        // An interrupted prelaunch must never fall through to a live grim
-        // capture: that would lose the original frozen snapshot semantics.
-        if (parser.isSet("session-json-stdin") && (!loaded || !hyprcapture::decodeSessionJson(sessionJson.toStdString()))) {
-            qWarning("HyprCapture: invalid compositor startup session");
-            return 1;
-        }
-    }
-    const auto shotCancelled = [&] {
-        if (!hyprcapture::ui::shotResultEnabled()) return false;
-        if (!sessionLock.cancelled() && !hyprcapture::ui::shotPeerCancelled()) return false;
-        if (!hyprcapture::ui::shotPeerCancelled())
-            hyprcapture::ui::finishShotResult(sessionLock.captureCancelled() ? 1 : 2, {}, QStringLiteral("capture session closed"));
-        return true;
-    };
-    if (shotCancelled()) {
-        hyprcapture::ui::discardShotSession(sessionJson);
-        return 0;
     }
     hyprcapture::ui::traceTiming(QStringLiteral("ui.session_loaded"));
 
     const bool quick = parser.isSet("quick");
-    CaptureOverlay overlay(defaults, quick, parser.isSet("record"), parser.isSet("record-active"), sessionJson, nullptr, &sessionLock);
-    if (shotCancelled() || sessionLock.cancelled()) return 0;
+    CaptureOverlay overlay(defaults, quick, parser.isSet("record"), parser.isSet("record-active"), sessionJson);
     const auto     overlayScope = overlay.overlayScope();
 
     std::vector<std::unique_ptr<CaptureOverlay>> extraOverlays;
@@ -1345,31 +1239,6 @@ int main(int argc, char** argv) {
     overlay.raise();
     hyprcapture::ui::traceTiming(QStringLiteral("ui.show_end"));
 
-    std::unique_ptr<QSocketNotifier> shotControl;
-    if (hyprcapture::ui::shotResultEnabled()) {
-        shotControl = std::make_unique<QSocketNotifier>(STDOUT_FILENO, QSocketNotifier::Read, &app);
-        QObject::connect(shotControl.get(), &QSocketNotifier::activated, &app, [&] {
-            char command[16];
-            const auto size = recv(STDOUT_FILENO, command, sizeof(command), MSG_DONTWAIT);
-            if (size >= 0) { shotControl->setEnabled(false); app.quit(); }
-        });
-    }
-    std::unique_ptr<QSocketNotifier> captureControl;
-    if (parser.isSet("session-json-stdin")) {
-        captureControl = std::make_unique<QSocketNotifier>(STDIN_FILENO, QSocketNotifier::Read, &app);
-        QObject::connect(captureControl.get(), &QSocketNotifier::activated, &app, [&] {
-            char command[8];
-            const auto size = recv(STDIN_FILENO, command, sizeof(command), MSG_DONTWAIT | MSG_TRUNC);
-            if (size == 6 && std::memcmp(command, "cancel", 6) == 0) app.quit();
-            if (size == 0) captureControl->setEnabled(false);
-        });
-    }
-
-    if (shotCancelled()) return 0;
     const int exitCode = app.exec();
-    if (hyprcapture::ui::shotResultEnabled()) {
-        // Closing the overlay normally is cancellation; lock/failure stays an error.
-        hyprcapture::ui::finishShotResult((sessionLock.cancelled() && !sessionLock.captureCancelled()) || exitCode ? 2 : 1, {}, QStringLiteral("capture session closed"));
-    }
     return exitCode;
 }

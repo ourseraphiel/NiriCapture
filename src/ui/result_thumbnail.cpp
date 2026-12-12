@@ -395,7 +395,7 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
     m_saveButton = addAction(hyprcapture::ui::uiText("Save"), [this] {
         if (!m_saveCapture) return;
         if (!m_saveCapture->save()) {
-            hyprcapture::ui::showNotification(m_saveCapture->defaults.notificationBackend,
+            hyprcapture::ui::showNotification(
                 hyprcapture::ui::uiText("Save"), hyprcapture::ui::uiText(m_saveCapture->error));
             return;
         }

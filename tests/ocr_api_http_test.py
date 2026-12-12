@@ -429,13 +429,8 @@ with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='ocr-http-') as folder:
         cli('probe', '--url', url, '--key-file', str(key_file), expected=1)
         check(len(a.requests) == before, 'unsafe key file rejected before network request')
         key_file.chmod(0o600)
-        # Read defaults from a trusted fixture hyprctl, never the host session.
-        fake_hyprctl = root / 'hyprctl'
-        options = {'plugin:hyprcapture:ocr_api_url': {'str': url}, 'plugin:hyprcapture:ocr_api_key': {'str': KEY}, 'plugin:hyprcapture:ocr_timeout': {'int': 5}}
-        fake_hyprctl.write_text('#!/usr/bin/python3\nimport json,sys\nassert sys.argv[1:3] == ["getoption","-j"]\nprint(' + repr(options) + '[sys.argv[3]] and json.dumps(' + repr(options) + '[sys.argv[3]]))\n')
-        fake_hyprctl.chmod(0o700)
-        output = cli('probe', server=a, env={**cli_env, 'PATH': str(root) + ':' + os.environ['PATH']})
-        check('format: simple' in output and 'words: 2' in output, 'probe uses hyprctl defaults with key kept private')
+        # Without --url the probe must fail closed instead of reading defaults.
+        cli('probe', expected=1)
         cli('probe', '--url', f'http://127.0.0.1:{a.server_port}/500', '--key-file', str(key_file), server=a, expected=1)
         # Refused connection is a real error; this port is closed after shutdown.
         closed = Server('simple')

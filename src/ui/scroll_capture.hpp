@@ -88,7 +88,7 @@ private:
   std::shared_ptr<const AnnotationSnapshot> m_before;
   QPointer<QScreen> m_screen;
   QRect m_capture;
-  QString m_windowAddress, m_hyprctl, m_id, m_requestPath;
+  QString m_windowAddress, m_id, m_requestPath;
   std::unique_ptr<QTemporaryDir> m_exchange;
   QLocalServer *m_server = nullptr;
   QLocalSocket *m_control = nullptr;

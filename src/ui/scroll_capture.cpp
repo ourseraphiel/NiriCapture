@@ -174,11 +174,14 @@ bool ScrollCaptureController::prepare(const QRect &capture, QString &error,
       m_screen = screen;
       break;
     }
-  m_hyprctl = trustedSystemProgram("hyprctl");
-  if (!m_screen || m_hyprctl.isEmpty()) {
+  if (!m_screen) {
     error = tr("Select a scrolling area within one monitor");
     return false;
   }
+  // Scroll sessions were started by the Hyprland plugin via hyprctl eval;
+  // without it there is no frame source.
+  error = tr("Scrolling capture is unavailable");
+  return false;
   m_capture = capture;
   m_windowAddress = windowAddress;
   relayoutPreview();
@@ -253,13 +256,8 @@ void ScrollCaptureController::start() {
     return;
   }
   file.close();
-  const auto literal =
-      QJsonDocument(QJsonArray{m_requestPath}).toJson(QJsonDocument::Compact);
-  m_process->start(
-      m_hyprctl,
-      {"eval",
-       QString("hl.plugin.hyprcapture.scroll_session_start(%1)")
-           .arg(QString::fromUtf8(literal.mid(1, literal.size() - 2)))});
+  // The plugin session start went through hyprctl eval; unavailable here.
+  cancel();
 }
 void ScrollCaptureController::acceptFrames() {
   int peer =

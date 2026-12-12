@@ -75,7 +75,6 @@ Json defaultsJson(const CaptureDefaults& defaults) {
         {"windowBackground", toString(defaults.windowBackground)},
         {"windowBorder", toString(defaults.windowBorder)},
         {"windowShadow", toString(defaults.windowShadow)},
-        {"notificationBackend", toString(defaults.notificationBackend)},
         {"save", defaults.save},
         {"clipboard", defaults.clipboard},
         {"showThumbnail", defaults.showThumbnail},
@@ -269,11 +268,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
         !stringValue(obj, "hdrClipboardFormat", defaults.hdrClipboardFormat, 16, false) ||
         (defaults.hdrDragFormat != "heic" && defaults.hdrDragFormat != "sdr") ||
         (defaults.hdrClipboardFormat != "heic" && defaults.hdrClipboardFormat != "sdr")) return false;
-    if (obj.contains("notificationBackend")) {
-        if (!stringValue(obj, "notificationBackend", value, MAX_METADATA_STRING_BYTES))
-            return false;
-        defaults.notificationBackend = parseNotificationBackend(value, defaults.notificationBackend);
-    }
     if (!stringValue(obj, "recordAudio", value, MAX_METADATA_STRING_BYTES, false))
         return false;
     if (obj.contains("recordAudio")) {

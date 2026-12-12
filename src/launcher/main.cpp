@@ -1179,7 +1179,6 @@ int main(int argc, char** argv) {
     session.scrollSessionVersion = 0;
     session.defaults.mode = mode;
     session.defaults.inPlaceEditToolbar = options.editor;
-    session.defaults.notificationBackend = hyprcapture::NotificationBackend::System;
     session.defaults.rememberSettings = false;
     session.defaults.includeCursor = false;
     session.defaults.showHdrControl = false;
@@ -1226,8 +1225,6 @@ int main(int argc, char** argv) {
         sessionPath,
         "--mode",
         hyprcapture::toString(mode),
-        "--notification-backend",
-        "system",
     };
     std::vector<char*> argumentPointers;
     argumentPointers.reserve(arguments.size() + 1);

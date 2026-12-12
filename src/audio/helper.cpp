@@ -70,28 +70,8 @@ QString program(const char* name) {
     return {};
 }
 QJsonArray windowSources() {
-    const auto hyprctl = program("hyprctl");
-    if (hyprctl.isEmpty()) return {};
-    QProcess query;
-    query.start(hyprctl, {"-j", "clients"});
-    if (!query.waitForFinished(2000) || query.exitCode() != 0 || query.exitStatus() != QProcess::NormalExit) {
-        query.kill(); query.waitForFinished(1000); return {};
-    }
-    const auto bytes = query.readAllStandardOutput();
-    if (bytes.size() > 8 * 1024 * 1024) return {};
-    QJsonArray result;
-    for (const auto& value : QJsonDocument::fromJson(bytes).array()) {
-        const auto window = value.toObject();
-        const auto address = window["address"].toString();
-        const auto pid = window["pid"].toInt();
-        if (!QRegularExpression("^0x[0-9a-fA-F]+$").match(address).hasMatch() || pid <= 0) continue;
-        auto title = window["title"].toString().left(256);
-        const auto app = window["class"].toString().left(128);
-        if (title.isEmpty()) title = app;
-        result.append(QJsonObject{{"name", "window:" + address}, {"description", "Window · " + title + " — " + app}, {"pid", pid}});
-        if (result.size() >= 512) break;
-    }
-    return result;
+    // Window enumeration went through hyprctl on Hyprland; unavailable here.
+    return {};
 }
 struct ProcessIdentity { int parent = 0; QByteArray start; };
 ProcessIdentity processIdentity(int pid) {

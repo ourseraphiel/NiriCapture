@@ -2694,8 +2694,8 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
 }
 
 AnnotationEditor::~AnnotationEditor() { m_impl->liveText->stop(); }
-void AnnotationEditor::setOcrConfig(const hyprcapture::OcrConfig& config, hyprcapture::NotificationBackend backend, bool allowed) {
-    m_impl->liveText->configure(config, backend, allowed);
+void AnnotationEditor::setOcrConfig(const hyprcapture::OcrConfig& config, bool allowed) {
+    m_impl->liveText->configure(config, allowed);
     m_impl->syncOcrView();
 }
 bool AnnotationEditor::eventFilter(QObject* object, QEvent* event) {

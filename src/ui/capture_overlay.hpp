@@ -5,7 +5,6 @@
 #include "shared/config.hpp"
 #include "ui/overlay_paint.hpp"
 #include "ui/scroll_stitcher.hpp"
-#include "ui/session_lock_guard.hpp"
 
 #include <QImage>
 #include <QMainWindow>
@@ -49,16 +48,14 @@ class HdrBackdrop;
 class HdrUpload;
 }
 
-class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::SessionLockParticipant {
+class CaptureOverlay final : public QMainWindow {
     Q_OBJECT
     Q_PROPERTY(double overlayOpacity READ overlayOpacity WRITE setOverlayOpacity)
 
   public:
-    explicit CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent = nullptr,
-                            hyprcapture::ui::SessionLockGuard* lockGuard = nullptr);
+    explicit CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent = nullptr);
     CaptureOverlay(const CaptureOverlay& source, const QRect& overlayGeometry, bool active, QWidget* parent = nullptr);
     ~CaptureOverlay() override;
-    void abortForSessionLock() override;
 
     QScreen* overlayScreen() const;
     hyprcapture::OverlayScope overlayScope() const;
@@ -162,7 +159,7 @@ class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::Session
     void initializeOverlay(const QRect& overlayGeometry);
     bool requestActivation();
     void parseSessionJson(const QString& json);
-    void captureScreensBeforeOverlay(hyprcapture::ui::SessionLockGuard* lockGuard);
+    void captureScreensBeforeOverlay();
     void ensureDesktopImage();
     QRect preferredOverlayLogicalGeometry() const;
     QScreen* screenForOverlayGeometry(const QRect& logicalGeometry) const;
@@ -270,8 +267,6 @@ class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::Session
     QRect windowSelectionGeometry(const WindowArtifact& window) const;
     bool hasOverviewSelectionGeometry(const WindowArtifact& window) const;
     bool selectedWindowUsesOverviewSelection() const;
-    void beginHymissionCaptureInputSuppression();
-    void endHymissionCaptureInputSuppression();
     double windowFrameRadius(const WindowArtifact& window, bool selection = true) const;
     bool hydrateWindowArtifact(WindowArtifact& window);
     bool windowWheelSelectionEnabled() const;
@@ -313,9 +308,6 @@ class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::Session
     bool                      m_recordingAvailable = true;
     int                       m_scrollSessionVersion = 0;
     hyprcapture::ui::ScrollCaptureController* m_scrollController = nullptr;
-    bool                      m_hymissionOverviewSession = false;
-    bool                      m_hymissionStageSession = false;
-    bool                      m_hymissionCaptureInputSuppressed = false;
     bool                      m_confirmBeforeCapture = false;
     bool                      m_pendingConfirm = false;
     ConfirmDragMode           m_confirmDragMode = ConfirmDragMode::None;
@@ -347,7 +339,6 @@ class CaptureOverlay final : public QMainWindow, public hyprcapture::ui::Session
     bool                      m_recordFormatAuto = true;
     bool                      m_recordCodecAuto = true;
     bool                      m_fullscreenClientSelected = false;
-    QString                   m_hymissionCaptureInputToken;
 
     QWidget*     m_toolbar = nullptr;
     QGraphicsOpacityEffect* m_toolbarOpacity = nullptr;

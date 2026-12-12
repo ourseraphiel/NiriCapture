@@ -18,7 +18,7 @@ class LiveTextLayer final : public QWidget {
   public:
     explicit LiveTextLayer(QWidget* canvas);
     ~LiveTextLayer() override;
-    void configure(const OcrConfig& config, NotificationBackend backend, bool allowed);
+    void configure(const OcrConfig& config, bool allowed);
     void setSource(const QImage& base);
     void setView(const QTransform& transform);
     void toggle();
@@ -71,7 +71,6 @@ class LiveTextLayer final : public QWidget {
     void forward(QEvent* event);
     bool reducedMotion() const;
     OcrConfig m_config;
-    NotificationBackend m_backend = NotificationBackend::Hyprland;
     bool m_allowed = false, m_on = false, m_busy = false, m_cached = false;
     bool m_pendingReveal = false, m_selecting = false, m_panning = false, m_space = false;
     bool m_fallbackWarned = false;

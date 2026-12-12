@@ -59,7 +59,6 @@ int main() {
     require(CaptureDefaults{}.screenshotNotification, "screenshot notification default");
     require(CaptureDefaults{}.showHdrControl, "HDR control visible by default");
     require(!CaptureDefaults{}.hdrSaveSdr && CaptureDefaults{}.hdrDragFormat == "heic" && CaptureDefaults{}.hdrClipboardFormat == "heic", "HDR output defaults");
-    require(CaptureDefaults{}.notificationBackend == NotificationBackend::System, "notification backend default");
     require(CaptureDefaults{}.recordWindowBackend == RecordWindowBackend::Auto, "record backend default");
     require(CaptureDefaults{}.fullscreenPreviewRounding == "auto", "fullscreen preview rounding default");
 
@@ -79,9 +78,6 @@ int main() {
     require(parseWindowWheelScope("bad", WindowWheelScope::UnderCursor) == WindowWheelScope::UnderCursor, "window wheel scope fallback");
     require(parseRecordWindowBackend("automatic") == RecordWindowBackend::Auto, "automatic record backend alias");
     require(parseRecordWindowBackend("visible_gsr") == RecordWindowBackend::GsrVisible, "visible gsr backend parse");
-    require(parseNotificationBackend("libnotify") == NotificationBackend::System, "libnotify notification backend alias");
-    require(parseNotificationBackend("dbus") == NotificationBackend::System, "dbus notification backend alias");
-    require(parseNotificationBackend("bad", NotificationBackend::System) == NotificationBackend::System, "notification backend fallback");
     require(normalizeRecordFormat("animated_webp") == "mp4", "unknown record format fallback");
     require(normalizeRecordFormat("matroska") == "mkv", "matroska record format parse");
     require(normalizeRecordFormat("gif") == "gif", "gif record format parse");
@@ -102,7 +98,6 @@ int main() {
     require(toString(WindowBackground::FollowSystem) == "follow-system", "follow system stringify");
     require(toString(RecordWindowBackend::Auto) == "auto", "auto record backend stringify");
     require(toString(RecordWindowBackend::GsrVisible) == "gsr-visible", "visible gsr backend stringify");
-    require(toString(NotificationBackend::System) == "system", "system notification backend stringify");
     require(toString(WatermarkPosition::DownMiddle) == "down-middle", "down middle stringify");
 
     const auto expanded = expandUserPath("~/Pictures/Screenshots").string();
@@ -186,7 +181,6 @@ int main() {
     session.defaults.dynamicWindowMetadata = false;
     session.defaults.windowWheelScroll = false;
     session.defaults.windowWheelScope = WindowWheelScope::UnderCursor;
-    session.defaults.notificationBackend = NotificationBackend::System;
     session.defaults.screenshotNotification = false;
     session.defaults.showHdrControl = false;
     session.defaults.hdrSaveSdr = true;
@@ -251,7 +245,7 @@ int main() {
     require(json.find("\"dynamicWindowMetadata\":false") != std::string::npos, "dynamic window metadata json");
     require(json.find("\"windowWheelScroll\":false") != std::string::npos, "window wheel scroll json");
     require(json.find("\"windowWheelScope\":\"under-cursor\"") != std::string::npos, "window wheel scope json");
-    require(json.find("\"notificationBackend\":\"system\"") != std::string::npos, "notification backend json");
+    require(json.find("\"notificationBackend\"") == std::string::npos, "notification backend absent from json");
     require(json.find("\"screenshotNotification\":false") != std::string::npos, "screenshot notification json");
     require(json.find("\"notificationTitleTemplate\":\"Captured {mode}\"") != std::string::npos, "notification title template json");
     require(json.find("\"notificationBodyTemplate\":\"Saved {filename}\"") != std::string::npos, "notification body template json");
@@ -306,7 +300,6 @@ int main() {
     require(!decoded->defaults.dynamicWindowMetadata, "decoded dynamic window metadata");
     require(!decoded->defaults.windowWheelScroll, "decoded window wheel scroll");
     require(decoded->defaults.windowWheelScope == WindowWheelScope::UnderCursor, "decoded window wheel scope");
-    require(decoded->defaults.notificationBackend == NotificationBackend::System, "decoded notification backend");
     require(!decoded->defaults.showHdrControl, "HDR control visibility roundtrip");
     require(decoded->defaults.hdrSaveSdr && decoded->defaults.hdrDragFormat == "sdr" && decoded->defaults.hdrClipboardFormat == "sdr", "HDR output policy roundtrip");
     require(!decoded->defaults.screenshotNotification, "decoded screenshot notification");
@@ -488,13 +481,6 @@ int main() {
     require(legacyWindowWheelScopeDecoded.has_value(), "session without window wheel scope decodes");
     require(legacyWindowWheelScopeDecoded->defaults.windowWheelScope == WindowWheelScope::Workspace,
             "missing window wheel scope keeps workspace default");
-
-    auto legacyNotificationBackendJson = json;
-    eraseDefaultsJsonField(legacyNotificationBackendJson, "notificationBackend");
-    const auto legacyNotificationBackendDecoded = decodeSessionJson(legacyNotificationBackendJson);
-    require(legacyNotificationBackendDecoded.has_value(), "session without notification backend decodes");
-    require(legacyNotificationBackendDecoded->defaults.notificationBackend == NotificationBackend::System,
-            "missing notification backend keeps system default");
 
     auto legacyScreenshotNotificationJson = json;
     eraseDefaultsJsonField(legacyScreenshotNotificationJson, "screenshotNotification");

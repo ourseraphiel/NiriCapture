@@ -18,10 +18,6 @@ if(PkgConfig_FOUND)
   endmacro()
   hyprcapture_check_pkg(OCR_UNICODE "icu" icu-i18n)
   hyprcapture_check_pkg(OCR_CRYPTO "openssl" libcrypto)
-  if(NIRICAPTURE_BUILD_PLUGIN)
-    hyprcapture_check_pkg(HYPR_DEPS "hyprland" hyprland)
-    hyprcapture_check_pkg(LUA "lua" lua)
-  endif()
   hyprcapture_check_pkg(GIO "glib2" gio-2.0 gio-unix-2.0)
   hyprcapture_check_pkg(PULSE "libpulse" libpulse)
   hyprcapture_check_pkg(PIPEWIRE "libpipewire" libpipewire-0.3)
@@ -29,7 +25,7 @@ if(PkgConfig_FOUND)
   hyprcapture_check_pkg(FFTW "fftw" fftw3)
   hyprcapture_check_pkg(SWRESAMPLE "ffmpeg" libswresample libavutil)
 else()
-  hyprcapture_missing_dependency("pkg-config (required to check Hyprland and audio libraries)" "pkgconf")
+  hyprcapture_missing_dependency("pkg-config (required to check audio libraries)" "pkgconf")
 endif()
 
 find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Svg DBus Network)
@@ -73,6 +69,5 @@ if(_hyprcapture_missing)
     "Other distributions: install the matching development packages.\n"
     "For a custom prefix, set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH;\n"
     "OpenCV_DIR must point to the directory containing OpenCVConfig.cmake.\n"
-    "Hyprland headers must match the running compositor when the optional plugin is built.\n"
     "See README.md: Dependencies.")
 endif()

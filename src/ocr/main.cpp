@@ -62,12 +62,6 @@ std::string keyFile(const std::string& path) {
     if (value.ends_with('\n')) { value.pop_back(); if (value.ends_with('\r')) value.pop_back(); }
     return value;
 }
-nlohmann::json option(std::string_view name) {
-    const auto result = detail::ocrReadHyprlandOption(name);
-    if (!result.error.empty()) throw Failure(1, "could not read OCR configuration from Hyprland; use --url");
-    try { return nlohmann::json::parse(result.out); }
-    catch (...) { throw Failure(1, "Hyprland returned invalid OCR configuration"); }
-}
 struct Sample {
     std::string path;
     ~Sample() { if (!path.empty()) unlink(path.c_str()); }
@@ -95,7 +89,7 @@ int execute(const Options& opts) {
     if (opts.help) {
         std::cout << "Usage:\n  hyprcapture-ocr cache show [--url URL]\n  hyprcapture-ocr cache clear [--url URL]\n"
                      "  hyprcapture-ocr probe [--url URL] [--key-file FILE]\n"
-                     "Without --url, probe reads the OCR options from hyprctl. Key files must be owned 0600 files.\n"
+                     "--url is required for probe. Key files must be owned 0600 files.\n"
                      "Probe ignores the cache; rejected word-box parameters expire after 24 hours.\n";
         return 0;
     }
@@ -119,14 +113,6 @@ int execute(const Options& opts) {
     }
     OcrConfig config;
     config.mode = "capture"; config.engine = "paddleocr"; config.apiUrl = opts.url;
-    if (opts.url.empty()) {
-        try {
-            config.apiUrl = option("plugin:hyprcapture:ocr_api_url").at("str").get<std::string>();
-            config.apiKey = option("plugin:hyprcapture:ocr_api_key").at("str").get<std::string>();
-            config.timeout = option("plugin:hyprcapture:ocr_timeout").at("int").get<int>();
-        } catch (const Failure&) { throw; }
-        catch (...) { throw Failure(1, "Hyprland returned invalid OCR configuration"); }
-    }
     if (!opts.keyFile.empty()) config.apiKey = keyFile(opts.keyFile);
     if (config.apiUrl.empty()) throw Failure(1, "OCR API URL is empty; use --url");
     Sample sample; sample.create();

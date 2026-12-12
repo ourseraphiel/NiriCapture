@@ -81,11 +81,11 @@ bool LiveTextLayer::copyOnly() const { return m_config.mode == "capture" || fall
 QString LiveTextLayer::tooltip() const {
     return fallback() ? uiText("Copy all text (engine has no text positions)") : uiText("Live text (O)");
 }
-void LiveTextLayer::configure(const OcrConfig& config, NotificationBackend backend, bool allowed) {
+void LiveTextLayer::configure(const OcrConfig& config, bool allowed) {
     if (configKey(config) != configKey(m_config) || allowed != m_allowed) {
         stop(); m_cached = false; m_results = {}; m_layout = {};
     }
-    m_config = config; m_backend = backend; m_allowed = allowed;
+    m_config = config; m_allowed = allowed;
     emit stateChanged();
 }
 void LiveTextLayer::setSource(const QImage& image) {
@@ -224,7 +224,7 @@ void LiveTextLayer::reveal() {
 }
 void LiveTextLayer::fail(const QString& error) {
     turnOff(); shake(); emit feedback(error, true);
-    showNotification(m_backend, uiText("OCR failed"), error);
+    showNotification(uiText("OCR failed"), error);
 }
 void LiveTextLayer::shake() {
     animate(m_shakeAnimation, timing.shake, QEasingCurve::Linear, [this](qreal t) {

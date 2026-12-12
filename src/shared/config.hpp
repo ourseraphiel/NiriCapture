@@ -16,7 +16,6 @@ enum class DecorationPolicy { Keep, Remove };
 enum class WindowWheelScope { Workspace, UnderCursor };
 enum class RecordAudio { Off, System, Microphone, Mix };
 enum class RecordWindowBackend { Auto, Compositor, GsrVisible };
-enum class NotificationBackend { Hyprland, System };
 enum class WatermarkPosition { UpLeft, UpMiddle, UpRight, LeftMiddle, Central, RightMiddle, DownLeft, DownMiddle, DownRight };
 
 struct OcrConfig {
@@ -43,7 +42,6 @@ struct CaptureDefaults {
     WindowBackground windowBackground = WindowBackground::FollowSystem;
     DecorationPolicy windowBorder = DecorationPolicy::Keep;
     DecorationPolicy windowShadow = DecorationPolicy::Keep;
-    NotificationBackend notificationBackend = NotificationBackend::System;
     bool             save = true;
     bool             clipboard = true;
     bool             showThumbnail = true;
@@ -124,7 +122,6 @@ DecorationPolicy parseDecorationPolicy(std::string_view value, DecorationPolicy 
 WindowWheelScope parseWindowWheelScope(std::string_view value, WindowWheelScope fallback = WindowWheelScope::Workspace);
 RecordAudio parseRecordAudio(std::string_view value, RecordAudio fallback = RecordAudio::Off);
 RecordWindowBackend parseRecordWindowBackend(std::string_view value, RecordWindowBackend fallback = RecordWindowBackend::Auto);
-NotificationBackend parseNotificationBackend(std::string_view value, NotificationBackend fallback = NotificationBackend::System);
 WatermarkPosition parseWatermarkPosition(std::string_view value, WatermarkPosition fallback = WatermarkPosition::Central);
 std::string normalizeRecordFormat(std::string_view value);
 bool recordFormatIsImageAnimation(std::string_view value);
@@ -137,7 +134,6 @@ std::string toString(DecorationPolicy value);
 std::string toString(WindowWheelScope value);
 std::string toString(RecordAudio value);
 std::string toString(RecordWindowBackend value);
-std::string toString(NotificationBackend value);
 std::string toString(WatermarkPosition value);
 
 std::filesystem::path expandUserPath(std::string_view path);

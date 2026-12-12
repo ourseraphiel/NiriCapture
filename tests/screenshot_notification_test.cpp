@@ -56,38 +56,32 @@ int main(int argc, char** argv) {
     using namespace hyprcapture;
     using namespace hyprcapture::ui;
     const QString recovery = "Recording retained at: /recordings/source & > recording.mkv";
-    assert(showNotification(NotificationBackend::System, "APNG conversion failed", recovery, {}, 1000));
+    assert(showNotification("APNG conversion failed", recovery, {}, 1000));
     assert(contents(directory + "/system").contains(recovery.toUtf8()));
     assert(!QFile::exists(directory + "/hyprland"));
     QFile::remove(directory + "/system");
 
-    assert(showNotification(NotificationBackend::Hyprland, "failure", recovery, {}, 1000));
-    assert(contents(directory + "/hyprland").contains(recovery.toUtf8()));
-    assert(!QFile::exists(directory + "/system"));
-    QFile::remove(directory + "/hyprland");
-
     behavior = "system-failure";
-    assert(showNotification(NotificationBackend::System, "failure", recovery, {}, 1000));
-    assert(contents(directory + "/hyprland").contains(recovery.toUtf8()));
-    QFile::remove(directory + "/hyprland");
+    assert(!showNotification("failure", recovery, {}, 1000));
+    assert(!QFile::exists(directory + "/system"));
+    assert(!QFile::exists(directory + "/hyprland"));
 
     behavior = "system-timeout";
     QElapsedTimer elapsed;
     elapsed.start();
-    assert(showNotification(NotificationBackend::System, "timeout", recovery, {}, 100));
+    assert(!showNotification("timeout", recovery, {}, 100));
     assert(elapsed.elapsed() < 1500);
     assert(!QFile::exists(directory + "/system"));
-    assert(QFile::exists(directory + "/hyprland"));
-    QFile::remove(directory + "/hyprland");
+    assert(!QFile::exists(directory + "/hyprland"));
 
     behavior = "timeout";
     elapsed.restart();
-    assert(!showNotification(NotificationBackend::System, "timeout", recovery, {}, 100));
+    assert(!showNotification("timeout", recovery, {}, 100));
     assert(elapsed.elapsed() < 1500);
     behavior = "failure";
-    assert(!showNotification(NotificationBackend::System, "failure", recovery, {}, 1000));
+    assert(!showNotification("failure", recovery, {}, 1000));
     unavailable = true;
-    assert(!showNotification(NotificationBackend::System, "unavailable", recovery, {}, 1000));
+    assert(!showNotification("unavailable", recovery, {}, 1000));
     unavailable = false;
 
     // Screenshot notifications use the same dispatcher and retain their gate

@@ -23,7 +23,6 @@ struct OcrApiCacheView {
 std::string ocrApiUrlHash(std::string_view url);
 OcrApiCacheView ocrApiCacheShow();
 OcrApiCacheView ocrApiCacheClear(std::optional<std::string_view> url = {});
-OcrProcessOutput ocrReadHyprlandOption(std::string_view name);
 using OcrApiRunner = std::function<OcrProcessOutput(std::chrono::milliseconds, int)>;
 // Uses the engine's private directory and supervised curl runner.
 OcrResponse runOcrApi(const std::filesystem::path& image, const OcrConfig& config,
