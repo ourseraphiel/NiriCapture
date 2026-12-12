@@ -12,12 +12,9 @@ Owner: maintainer unless a row says otherwise. Status values: planned, in progre
 
 ## Not planned for the niri port
 
-These remain part of the retained upstream Hyprland code but are not exposed by the niri launcher:
+Everything that only works on Hyprland is being stripped from this fork; `pre-strip` and git history remain the backup. The Hyprland plugin (`src/plugin/`, except the `window_stream` frame decoder still used by scroll capture) has been removed, along with the `hyprcapture-shot` plugin channel. Still being removed in follow-up stages:
 
 - Window capture
 - Video and animation recording
 - HDR output
 - Scrolling screenshots
-- Hyprland plugin builds and the `hyprcapture-shot` CLI, which talks to that plugin
-
-The plugin sources stay in the tree for upstream merging. `NIRICAPTURE_BUILD_PLUGIN=ON` rebuilds them when needed.

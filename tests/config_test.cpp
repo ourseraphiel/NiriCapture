@@ -1,6 +1,5 @@
 #include "shared/config.hpp"
 #include "shared/thumbnail_config.hpp"
-#include "plugin/hymission_capture.hpp"
 #include "shared/audio_source.hpp"
 #include "shared/protocol.hpp"
 
@@ -46,36 +45,6 @@ void eraseDefaultsJsonField(std::string& json, const std::string& key) {
 int main() {
     require(hyprcapture::CaptureDefaults{}.fushionMode, "fusion mode enabled by default");
     using namespace hyprcapture;
-
-    {
-        using Json = nlohmann::json;
-        const Json rect{{"x", -80}, {"y", 20}, {"width", 100}, {"height", 60}};
-        const Json target{{"address", "0x123"}, {"selectionGeometry", rect}, {"selectionClipGeometry", rect}};
-        Json response{{"enabled", true}, {"captureVersion", 1}, {"captureWindows", Json::array({target, target})}};
-        response["captureWindows"][1]["address"] = "0x456";
-        auto targets = parseStageCaptureTargets(response.dump());
-        require(targets.size() == 2 && targets[0].address == "0x123" && targets[1].address == "0x456", "Stage preserves stacking order");
-        require(targets[0].selection.x == -80, "Stage supports negative output coordinates");
-        require(!targets[0].selectionRounding, "old Stage has no authoritative radius");
-        response["captureWindows"][0]["selectionRounding"] = 17.5;
-        require(parseStageCaptureTargets(response.dump())[0].selectionRounding == 17.5, "Stage exposes rendered radius");
-        response["captureWindows"][0]["selectionRounding"] = -1;
-        require(parseStageCaptureTargets(response.dump()).size() == 1, "negative preview radius rejected");
-        response["captureWindows"][0].erase("selectionRounding");
-        require(parseStageCaptureTargets("unknown command").empty(), "old Hymission has no Stage capability");
-        response["captureVersion"] = 2;
-        require(parseStageCaptureTargets(response.dump()).empty(), "unsupported Stage capability fails closed");
-        response["captureVersion"] = 1;
-        response["enabled"] = false;
-        require(parseStageCaptureTargets(response.dump()).empty(), "disabled Stage has no targets");
-        response["enabled"] = true;
-        response["captureWindows"][0]["selectionClipGeometry"]["x"] = 200;
-        response["captureWindows"][1]["selectionGeometry"]["width"] = "bad";
-        require(parseStageCaptureTargets(response.dump()).empty(), "invisible and malformed previews are rejected");
-        response["captureWindows"] = Json::array({target});
-        response["captureWindows"][0]["address"] = "0xnot-an-address";
-        require(parseStageCaptureTargets(response.dump()).empty(), "invalid Stage address is rejected");
-    }
 
     require(parseCaptureMode("full") == CaptureMode::Fullscreen, "full mode parse");
     require(parseCaptureMode("selection") == CaptureMode::Region, "selection mode parse");

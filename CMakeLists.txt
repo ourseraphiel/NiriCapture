@@ -93,71 +93,6 @@ if(HYPRCAPTURE_GAINMAP_HEIC)
 endif()
 include_directories(${OpenCV_INCLUDE_DIRS})
 
-set(HYPRLAND_SOURCE_DIR "" CACHE PATH "Optional Hyprland source checkout to use for plugin headers")
-set(HYPRLAND_INCLUDE_DIRS ${HYPR_DEPS_INCLUDE_DIRS})
-
-if(HYPRLAND_SOURCE_DIR)
-  if(NOT EXISTS "${HYPRLAND_SOURCE_DIR}/src/plugins/PluginAPI.hpp")
-    message(FATAL_ERROR "HYPRLAND_SOURCE_DIR must point at a Hyprland checkout")
-  endif()
-
-  set(HYPRLAND_LOCAL_HEADER_ROOT "${CMAKE_CURRENT_BINARY_DIR}/hyprland-local-headers")
-  file(MAKE_DIRECTORY "${HYPRLAND_LOCAL_HEADER_ROOT}/hyprland")
-  file(REMOVE "${HYPRLAND_LOCAL_HEADER_ROOT}/hyprland/src")
-  file(REMOVE "${HYPRLAND_LOCAL_HEADER_ROOT}/hyprland/protocols")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${HYPRLAND_SOURCE_DIR}/src" "${HYPRLAND_LOCAL_HEADER_ROOT}/hyprland/src")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${HYPRLAND_SOURCE_DIR}/protocols" "${HYPRLAND_LOCAL_HEADER_ROOT}/hyprland/protocols")
-  list(PREPEND HYPRLAND_INCLUDE_DIRS "${HYPRLAND_LOCAL_HEADER_ROOT}")
-endif()
-
-set(HYPRLAND_DERIVED_INCLUDE_DIRS)
-foreach(HYPRLAND_INCLUDE_DIR IN LISTS HYPRLAND_INCLUDE_DIRS)
-  list(APPEND HYPRLAND_DERIVED_INCLUDE_DIRS "${HYPRLAND_INCLUDE_DIR}")
-  if(EXISTS "${HYPRLAND_INCLUDE_DIR}/hyprland")
-    list(APPEND HYPRLAND_DERIVED_INCLUDE_DIRS "${HYPRLAND_INCLUDE_DIR}/hyprland")
-  endif()
-  if(EXISTS "${HYPRLAND_INCLUDE_DIR}/hyprland/src")
-    list(APPEND HYPRLAND_DERIVED_INCLUDE_DIRS "${HYPRLAND_INCLUDE_DIR}/hyprland/src")
-  endif()
-  if(EXISTS "${HYPRLAND_INCLUDE_DIR}/hyprland/protocols")
-    list(APPEND HYPRLAND_DERIVED_INCLUDE_DIRS "${HYPRLAND_INCLUDE_DIR}/hyprland/protocols")
-  endif()
-endforeach()
-list(REMOVE_DUPLICATES HYPRLAND_DERIVED_INCLUDE_DIRS)
-
-if(NIRICAPTURE_BUILD_PLUGIN)
-add_library(hyprcapture SHARED
-  src/plugin/audio_session.cpp
-  src/plugin/main.cpp
-  src/plugin/session_lock.cpp
-  src/plugin/notification.cpp
-  src/plugin/artifact_capture.cpp
-  src/plugin/window_stream.cpp
-  src/plugin/window_stream_control.cpp
-  src/plugin/window_stream_sender.cpp
-  src/plugin/window_gpu_wire.cpp
-  src/plugin/window_gpu_sender.cpp
-  src/plugin/window_gpu_export.cpp
-  src/plugin/recording.cpp
-  src/plugin/timestamped_rgba.cpp
-  src/plugin/recording_state.cpp
-  src/plugin/session_launcher.cpp
-  src/plugin/timing.cpp
-  src/shared/config.cpp
-  src/shared/process_environment.cpp
-  src/shared/supervised_process.cpp
-  src/shared/protocol.cpp
-  src/shared/rgba_transform.cpp
-  src/shared/trusted_path.cpp
-)
-
-target_include_directories(hyprcapture BEFORE PRIVATE src ${HYPRLAND_DERIVED_INCLUDE_DIRS} ${LUA_INCLUDE_DIRS})
-target_link_directories(hyprcapture PRIVATE ${HYPR_DEPS_LIBRARY_DIRS} ${LUA_LIBRARY_DIRS})
-target_link_libraries(hyprcapture PRIVATE ${HYPR_DEPS_LIBRARIES} ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
-target_link_libraries(hyprcapture PRIVATE PkgConfig::FFMPEG_MUX)
-target_link_options(hyprcapture PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
-endif()
-
 add_executable(hyprcapture-ui
   src/audio/helper.cpp
   src/audio/echo_source.cpp
@@ -262,22 +197,6 @@ if(BUILD_TESTING)
   # Explicit opt-in nested fixture; the live harness never selects host IPC.
   add_executable(hyprcapture-fullscreen-window-fixture tests/fullscreen_window_fixture.cpp)
   target_link_libraries(hyprcapture-fullscreen-window-fixture PRIVATE Qt6::Widgets)
-  add_executable(hyprcapture-real-background-status-test tests/real_background_status_test.cpp)
-  target_include_directories(hyprcapture-real-background-status-test PRIVATE src)
-  add_test(NAME real-background-status COMMAND hyprcapture-real-background-status-test)
-  add_executable(hyprcapture-capture-render-test tests/capture_render_test.cpp)
-  target_include_directories(hyprcapture-capture-render-test PRIVATE src)
-  add_test(NAME capture-render COMMAND hyprcapture-capture-render-test)
-  add_executable(hyprcapture-config-reload-test tests/config_reload_test.cpp)
-  target_include_directories(hyprcapture-config-reload-test PRIVATE src)
-  add_test(NAME config-reload COMMAND hyprcapture-config-reload-test)
-  if(NIRICAPTURE_BUILD_PLUGIN)
-    add_executable(hyprcapture-offscreen-render-scope-test tests/offscreen_render_scope_test.cpp)
-    target_include_directories(hyprcapture-offscreen-render-scope-test PRIVATE src ${HYPR_DEPS_INCLUDE_DIRS})
-    target_link_directories(hyprcapture-offscreen-render-scope-test PRIVATE ${HYPR_DEPS_LIBRARY_DIRS})
-    target_link_libraries(hyprcapture-offscreen-render-scope-test PRIVATE hyprutils)
-    add_test(NAME offscreen-render-scope COMMAND hyprcapture-offscreen-render-scope-test)
-  endif()
   add_executable(hyprcapture-session-lock-test tests/session_lock_test.cpp)
   target_include_directories(hyprcapture-session-lock-test PRIVATE src)
   add_test(NAME session-lock COMMAND hyprcapture-session-lock-test)
@@ -361,11 +280,8 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_test(NAME build-dependencies COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/build_dependencies_test.py)
     set_tests_properties(build-dependencies PROPERTIES TIMEOUT 60)
-    add_test(NAME capture-integration COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/capture_integration_test.py)
     add_test(NAME aec-source-pins COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/aec_sources_test.py)
     set_tests_properties(aec-source-pins PROPERTIES TIMEOUT 45)
-    add_test(NAME recording-transcode COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/recording_transcode_test.py $<TARGET_FILE:hyprcapture-ui>)
-    set_tests_properties(recording-transcode PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME recording-permissions COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/recording_permissions_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(recording-permissions PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME shot-helper COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/shot_helper_test.py $<TARGET_FILE:hyprcapture-ui>)
@@ -471,15 +387,6 @@ if(BUILD_TESTING)
   add_test(NAME hyprcapture-supervised-process-test COMMAND hyprcapture-supervised-process-test)
   set_tests_properties(hyprcapture-supervised-process-test PROPERTIES TIMEOUT 10)
 
-  if(NIRICAPTURE_BUILD_PLUGIN)
-    add_executable(hyprcapture-capture-options-test tests/capture_options_test.cpp src/shared/config.cpp src/shared/protocol.cpp)
-    target_include_directories(hyprcapture-capture-options-test PRIVATE src ${LUA_INCLUDE_DIRS})
-    target_link_directories(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARY_DIRS})
-    target_link_libraries(hyprcapture-capture-options-test PRIVATE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
-    target_compile_options(hyprcapture-capture-options-test PRIVATE -UNDEBUG)
-    add_test(NAME capture-options COMMAND hyprcapture-capture-options-test)
-  endif()
-
   add_executable(hyprcapture-save-action-test tests/save_action_test.cpp src/ui/capture_output.cpp
     src/ui/result_thumbnail.cpp src/ui/screenshot_notification.cpp src/ui/i18n.cpp src/shared/config.cpp)
   target_include_directories(hyprcapture-save-action-test PRIVATE src ${GIO_INCLUDE_DIRS})
@@ -538,36 +445,6 @@ if(BUILD_TESTING)
   target_link_libraries(hyprcapture-overlay-paint-test PRIVATE Qt6::Gui)
   add_test(NAME hyprcapture-overlay-paint-test COMMAND hyprcapture-overlay-paint-test)
 
-  add_executable(hyprcapture-recording-state-test
-    tests/recording_state_test.cpp
-    src/plugin/recording_state.cpp
-  )
-  target_include_directories(hyprcapture-recording-state-test PRIVATE src)
-  target_link_libraries(hyprcapture-recording-state-test PRIVATE nlohmann_json::nlohmann_json)
-  add_test(NAME hyprcapture-recording-state-test COMMAND hyprcapture-recording-state-test)
-
-  add_executable(hyprcapture-timing-test tests/timing_test.cpp src/plugin/timing.cpp)
-  target_include_directories(hyprcapture-timing-test PRIVATE src)
-  target_link_libraries(hyprcapture-timing-test PRIVATE Threads::Threads)
-  target_compile_options(hyprcapture-timing-test PRIVATE -UNDEBUG)
-  add_test(NAME plugin-timing COMMAND hyprcapture-timing-test)
-  set_tests_properties(plugin-timing PROPERTIES TIMEOUT 15)
-
-  add_executable(hyprcapture-recording-codec-test tests/recording_codec_test.cpp)
-  target_include_directories(hyprcapture-recording-codec-test PRIVATE src)
-  target_compile_options(hyprcapture-recording-codec-test PRIVATE -UNDEBUG)
-  add_test(NAME hyprcapture-recording-codec-test COMMAND hyprcapture-recording-codec-test)
-
-  add_executable(hyprcapture-timestamped-rgba-fixture tests/timestamped_rgba_fixture.cpp src/plugin/timestamped_rgba.cpp)
-  target_include_directories(hyprcapture-timestamped-rgba-fixture PRIVATE src)
-  target_link_libraries(hyprcapture-timestamped-rgba-fixture PRIVATE PkgConfig::FFMPEG_MUX)
-  if(Python3_Interpreter_FOUND)
-    add_test(NAME hyprcapture-recording-timestamps-test COMMAND ${Python3_EXECUTABLE} -E
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/recording_timestamps_test.py
-      $<TARGET_FILE:hyprcapture-timestamped-rgba-fixture> $<TARGET_FILE:hyprcapture-ui>)
-    set_tests_properties(hyprcapture-recording-timestamps-test PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
-  endif()
-
   add_executable(hyprcapture-rgba-transform-test
     tests/rgba_transform_test.cpp
     src/shared/rgba_transform.cpp
@@ -595,95 +472,8 @@ if(BUILD_TESTING)
   target_compile_options(hyprcapture-window-stream-test PRIVATE -UNDEBUG)
   add_test(NAME hyprcapture-window-stream-test COMMAND hyprcapture-window-stream-test)
 
-  add_executable(hyprcapture-window-stream-sender-test
-    tests/window_stream_sender_test.cpp
-    src/plugin/window_stream.cpp
-    src/plugin/window_stream_sender.cpp
-  )
-  target_include_directories(hyprcapture-window-stream-sender-test PRIVATE src)
-  target_compile_options(hyprcapture-window-stream-sender-test PRIVATE -UNDEBUG)
-  add_test(NAME hyprcapture-window-stream-sender-test COMMAND hyprcapture-window-stream-sender-test)
-
-  add_executable(hyprcapture-window-stream-sender-startup-test
-    tests/window_stream_sender_startup_test.cpp
-    src/plugin/window_stream.cpp
-    src/plugin/window_stream_sender.cpp
-  )
-  target_include_directories(hyprcapture-window-stream-sender-startup-test PRIVATE src)
-  target_compile_options(hyprcapture-window-stream-sender-startup-test PRIVATE -UNDEBUG)
-  target_link_libraries(hyprcapture-window-stream-sender-startup-test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-  add_test(NAME window-stream-sender-startup COMMAND hyprcapture-window-stream-sender-startup-test)
-  set_tests_properties(window-stream-sender-startup PROPERTIES TIMEOUT 5)
-
-  add_executable(hyprcapture-window-gpu-wire-test
-    tests/window_gpu_wire_test.cpp
-    src/plugin/window_gpu_wire.cpp
-  )
-  target_include_directories(hyprcapture-window-gpu-wire-test PRIVATE src)
-  target_compile_options(hyprcapture-window-gpu-wire-test PRIVATE -UNDEBUG)
-  add_test(NAME hyprcapture-window-gpu-wire-test COMMAND hyprcapture-window-gpu-wire-test)
-
-  add_executable(hyprcapture-window-gpu-sender-test
-    tests/window_gpu_sender_test.cpp
-    src/plugin/window_gpu_wire.cpp
-    src/plugin/window_gpu_sender.cpp
-  )
-  target_include_directories(hyprcapture-window-gpu-sender-test PRIVATE src)
-  target_compile_options(hyprcapture-window-gpu-sender-test PRIVATE -UNDEBUG)
-  target_link_libraries(hyprcapture-window-gpu-sender-test PRIVATE Threads::Threads)
-  add_test(NAME hyprcapture-window-gpu-sender-test COMMAND hyprcapture-window-gpu-sender-test)
-  set_tests_properties(hyprcapture-window-gpu-sender-test PROPERTIES TIMEOUT 10)
-
-  option(HYPRCAPTURE_GPU_EXPORT_TEST "Build hardware-dependent EGL DMA-BUF export test" OFF)
-  if(HYPRCAPTURE_GPU_EXPORT_TEST)
-    pkg_check_modules(GPU_EXPORT_EGL REQUIRED IMPORTED_TARGET egl glesv2)
-    add_executable(hyprcapture-window-gpu-export-test
-      tests/window_gpu_export_test.cpp
-      src/plugin/window_gpu_export.cpp
-      src/plugin/window_gpu_wire.cpp
-      src/plugin/window_gpu_sender.cpp
-    )
-    target_include_directories(hyprcapture-window-gpu-export-test PRIVATE src)
-    target_compile_options(hyprcapture-window-gpu-export-test PRIVATE -UNDEBUG)
-    target_link_libraries(hyprcapture-window-gpu-export-test PRIVATE PkgConfig::GPU_EXPORT_EGL Threads::Threads)
-    add_test(NAME hyprcapture-window-gpu-export-test COMMAND hyprcapture-window-gpu-export-test)
-    set_tests_properties(hyprcapture-window-gpu-export-test PROPERTIES TIMEOUT 15)
-  endif()
-
-  add_executable(hyprcapture-window-stream-control-test
-    tests/window_stream_control_test.cpp
-    src/plugin/window_stream_control.cpp
-  )
-  target_include_directories(hyprcapture-window-stream-control-test PRIVATE src)
-  target_compile_options(hyprcapture-window-stream-control-test PRIVATE -UNDEBUG)
-  target_link_libraries(hyprcapture-window-stream-control-test PRIVATE nlohmann_json::nlohmann_json)
-  add_test(NAME hyprcapture-window-stream-control-test COMMAND hyprcapture-window-stream-control-test)
-
-  add_executable(hyprcapture-window-stream-extent-test tests/window_stream_extent_test.cpp)
-  target_include_directories(hyprcapture-window-stream-extent-test PRIVATE src)
-  target_compile_options(hyprcapture-window-stream-extent-test PRIVATE -UNDEBUG)
-  add_test(NAME hyprcapture-window-stream-extent-test COMMAND hyprcapture-window-stream-extent-test)
-
-  add_executable(hyprcapture-recording-cursor-test tests/recording_cursor_test.cpp)
-  target_include_directories(hyprcapture-recording-cursor-test PRIVATE src)
-  target_compile_options(hyprcapture-recording-cursor-test PRIVATE -UNDEBUG)
-  add_test(NAME recording-cursor COMMAND hyprcapture-recording-cursor-test)
-
-  add_executable(hyprcapture-recording-cursor-composite-test tests/recording_cursor_composite_test.cpp)
-  target_include_directories(hyprcapture-recording-cursor-composite-test PRIVATE src)
-  target_compile_options(hyprcapture-recording-cursor-composite-test PRIVATE -UNDEBUG)
-  add_test(NAME recording-cursor-composite COMMAND hyprcapture-recording-cursor-composite-test)
-
-  add_executable(hyprcapture-window-stream-cadence-test tests/window_stream_cadence_test.cpp)
-  target_include_directories(hyprcapture-window-stream-cadence-test PRIVATE src)
-  target_compile_options(hyprcapture-window-stream-cadence-test PRIVATE -UNDEBUG)
-  add_test(NAME hyprcapture-window-stream-cadence-test COMMAND hyprcapture-window-stream-cadence-test)
-
 endif()
 
-if(NIRICAPTURE_BUILD_PLUGIN)
-install(TARGETS hyprcapture LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-endif()
 install(TARGETS hyprcapture-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY resources/licenses/ DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/hyprcapture)
 
@@ -791,6 +581,4 @@ foreach(ocr_editor_target IN LISTS ocr_editor_targets)
     target_link_libraries(${ocr_editor_target} PRIVATE hyprcapture-live-text)
   endif()
 endforeach()
-if(BUILD_TESTING AND Python3_Interpreter_FOUND)
-  add_test(NAME ocr-editor-wiring COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/ocr_editor_wiring_test.py)
-endif()
+
