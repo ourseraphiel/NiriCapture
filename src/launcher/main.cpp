@@ -905,6 +905,8 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
             assignBool(defaults.showThumbnail, value, key);
         } else if (key == "screenshot_notification") {
             assignBool(defaults.screenshotNotification, value, key);
+        } else if (key == "confirm_before_capture") {
+            assignBool(defaults.confirmBeforeCapture, value, key);
         } else if (key == "save_dir") {
             const std::string previous = defaults.saveDir;
             if (assignString(defaults.saveDir, value, key, true)) {

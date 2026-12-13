@@ -1512,9 +1512,9 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
     if (m_mode == hyprcapture::CaptureMode::Region) {
         if (!regionSelectionValid(normalizedSelection()))
             return;
-        // In-place editing opens on release; plain region capture waits for
-        // explicit confirmation (Enter or the Capture button).
-        if (m_defaults.inPlaceEditToolbar || m_quick)
+        // In-place editing opens on release; plain region capture finishes
+        // on release unless confirm-before-capture waits for Enter/Capture.
+        if (m_defaults.inPlaceEditToolbar || m_quick || !confirmBeforeCaptureEnabled())
             finishCapture();
         else
             beginPendingConfirm(hyprcapture::CaptureMode::Region);
