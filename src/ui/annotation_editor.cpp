@@ -2284,14 +2284,21 @@ bool AnnotationEditor::eventFilter(QObject* object, QEvent* event) {
     }
     if (event->type() == QEvent::ToolTip) {
         if (auto* widget = qobject_cast<QWidget*>(object); widget && (widget == this || isAncestorOf(widget))) {
-            // Keep the help available to accessibility. Do not consume the
-            // event: the enclosing overlay's HoverTip renders it as a child
-            // widget, since native tooltip windows become fullscreen surfaces
-            // with layer-shell. This filter is installed after the overlay's,
-            // so it runs first; returning false lets the overlay see it next.
+            // Keep the help available to accessibility. When embedded in the
+            // capture overlay, do not consume the event: the overlay's
+            // HoverTip renders it as a child widget, since native tooltip
+            // windows become fullscreen surfaces with layer-shell. This filter
+            // is installed after the overlay's, so it runs first; returning
+            // false lets the overlay see it next. The overlay marks the editor
+            // with the hyprcaptureOverlayHoverTip property at creation.
+            // Standalone (no mark), consume it here so no native tooltip
+            // window is ever created.
             if (!widget->toolTip().isEmpty())
                 widget->setAccessibleDescription(widget->toolTip());
-            return false;
+            if (property("hyprcaptureOverlayHoverTip").toBool())
+                return false;
+            event->accept();
+            return true;
         }
     }
     return QWidget::eventFilter(object, event);

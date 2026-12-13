@@ -3397,6 +3397,8 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     if (!m_editor) {
         m_editor = new AnnotationEditor(this);
         m_editor->setObjectName("inPlaceEditor");
+        // Embedded: the editor must let ToolTip events through to HoverTip.
+        m_editor->setProperty("hyprcaptureOverlayHoverTip", true);
         m_editor->setOcrConfig(m_defaults.ocr, true);
         if (auto* canvas = m_editor->findChild<QWidget*>("annotationCanvas")) canvas->installEventFilter(this);
         connect(m_editor, &AnnotationEditor::previewChanged, this, [this] {
