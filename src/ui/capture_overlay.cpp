@@ -87,50 +87,8 @@
 #include <memory>
 #include <utility>
 
-class InlineSelect final : public QWidget {
-  public:
-    explicit InlineSelect(QWidget* popupParent, QWidget* parent = nullptr);
-
-    void addItems(const QStringList& items);
-    void setPrefix(const QString& prefix);
-    void setLabels(const std::map<QString, QString>& labels) { m_labels = labels; addItems(m_items); setCurrentText(m_current); }
-    void setOnOpening(std::function<void()> callback) { m_onOpening = std::move(callback); }
-    void setCompactWidth(int width) { if (m_compactWidth == width) return; m_compactWidth = width; addItems(m_items); setCurrentText(m_current); }
-
-    void setSelectionHint(const QString& hint) { if (m_hint == hint) return; m_hint = hint; setCurrentText(m_current); }
-    void setOnChanged(std::function<void()> onChanged);
-    void setCurrentText(const QString& text);
-    QString currentText() const;
-    void setControlVisible(bool visible);
-    void hidePopup();
-    bool isPopupVisible() const;
-
-  private:
-    QString buttonText(const QString& text) const;
-    void updateButtonIcon();
-    void showPopup();
-    void positionPopup();
-    void choose(const QString& text);
-
-    QWidget*     m_popupParent = nullptr;
-    QPushButton* m_button = nullptr;
-    QFrame*      m_panel = nullptr;
-    QVBoxLayout* m_panelLayout = nullptr;
-    int          m_buttonWidth = 0;
-    QStringList  m_items;
-    QString      m_current;
-    QString      m_prefix;
-    QString      m_hint;
-    std::map<QString, QString> m_labels;
-    std::function<void()> m_onOpening;
-    int m_compactWidth = 0;
-
-    std::function<void()> m_onChanged;
-};
-
 namespace {
 
-InlineSelect* g_openSelect = nullptr;
 constexpr double kWindowFrameFallbackRadius = 8.0;
 constexpr int kOverlayFadeDurationMs = 100;
 constexpr int kModeIconSize = 24;
@@ -145,7 +103,6 @@ constexpr qint64 kMaxSessionArtifactBytes = 768LL * 1024LL * 1024LL;
 constexpr qint64 kMaxSessionJsonBytes = 8LL * 1024LL * 1024LL;
 constexpr int kMaxLogicalCoordinate = 1'000'000;
 constexpr int kMaxSessionMonitors = 64;
-constexpr int kMaxSessionWindows = 512;
 constexpr int kThumbnailPreviewMaxWidth = 720;
 constexpr int kThumbnailPreviewMaxHeight = 480;
 
@@ -188,13 +145,6 @@ bool writePrivateTextFile(const QString& path, const QByteArray& bytes) {
         return false;
     }
     return true;
-}
-
-DispatchCommandResult dispatchWindowCapture(const QString& requestPath) {
-    if (requestPath.isEmpty())
-        return {.success = false, .error = QStringLiteral("window capture request missing")};
-
-    return {.success = false, .error = QStringLiteral("window capture unavailable")};
 }
 
 void cleanupArtifactFiles(const QStringList& paths) {
@@ -259,18 +209,6 @@ double maxScreenDevicePixelRatio() {
 
 QIcon toolbarIcon(std::string_view name, double rotationDegrees = 0.0) {
     return hyprcapture::ui::materialIcon(name, QApplication::palette().color(QPalette::WindowText), rotationDegrees);
-}
-
-QColor followSystemColor() {
-    const auto scheme = QGuiApplication::styleHints()->colorScheme();
-    if (scheme == Qt::ColorScheme::Light)
-        return QColor(245, 245, 245);
-    if (scheme == Qt::ColorScheme::Dark)
-        return QColor(17, 19, 23);
-
-    const QColor window = QApplication::palette().color(QPalette::Window);
-    const double luminance = 0.2126 * window.redF() + 0.7152 * window.greenF() + 0.0722 * window.blueF();
-    return luminance >= 0.5 ? QColor(245, 245, 245) : QColor(17, 19, 23);
 }
 
 QString cssRgba(QColor color, int alpha = -1) {
@@ -432,22 +370,6 @@ QString toolbarStyleSheet(const QPalette& palette) {
              cssRgba(mixedColor(window, text, 0.06)));
 }
 
-QString popupStyleSheet(const QPalette& palette) {
-    const QColor window = palette.color(QPalette::Window);
-    const QColor text = palette.color(QPalette::WindowText);
-    const QColor highlight = palette.color(QPalette::Highlight);
-    const QColor highlightedText = palette.color(QPalette::HighlightedText);
-    const QColor border = mixedColor(text, window, 0.55);
-    const QColor hover = mixedColor(window, highlight, 0.16);
-
-    return QStringLiteral(
-               "#inlineSelectPopup { background: %1; border: 1px solid %2; border-radius: 7px; }"
-               "#inlineSelectPopup QPushButton { color: %3; background: transparent; padding: 7px 12px; border: none; border-radius: 5px; text-align: left; }"
-               "#inlineSelectPopup QPushButton:hover { background: %4; }"
-               "#inlineSelectPopup QPushButton:checked { color: %5; background: %6; }")
-        .arg(cssRgba(window, 246), cssRgba(border, 150), cssRgba(text), cssRgba(hover, 210), cssRgba(highlightedText), cssRgba(highlight));
-}
-
 bool imageSizeWithinBounds(const QSize& size) {
     if (size.isEmpty() || size.width() <= 0 || size.height() <= 0 || size.width() > kMaxArtifactDimension || size.height() > kMaxArtifactDimension)
         return false;
@@ -592,40 +514,6 @@ QImage normalizeMonitorArtifactImage(const QImage& image, int transform, const Q
     return rotateMonitorArtifactToLogicalOrientation(image, transform);
 }
 
-QRect projectedImageRect(const QRect& logicalRect, const QRect& fullGeometry, const QSize& imageSize) {
-    if (!logicalRect.isValid() || !fullGeometry.isValid() || imageSize.isEmpty())
-        return {};
-
-    const double scaleX = static_cast<double>(imageSize.width()) / std::max(1, fullGeometry.width());
-    const double scaleY = static_cast<double>(imageSize.height()) / std::max(1, fullGeometry.height());
-    QRect rect(QPoint(static_cast<int>(std::floor((logicalRect.x() - fullGeometry.x()) * scaleX)),
-                      static_cast<int>(std::floor((logicalRect.y() - fullGeometry.y()) * scaleY))),
-               QSize(std::max(1, static_cast<int>(std::ceil(logicalRect.width() * scaleX))),
-                     std::max(1, static_cast<int>(std::ceil(logicalRect.height() * scaleY)))));
-
-    // Some Hyprland fake-render paths draw the window below its nominal crop and
-    // the plugin shifts the readback up. Keep the expected visible size instead
-    // of losing the bottom rows when that makes the projected top negative.
-    if (rect.x() < 0)
-        rect.moveLeft(0);
-    if (rect.y() < 0)
-        rect.moveTop(0);
-    return rect.intersected(QRect(QPoint(0, 0), imageSize));
-}
-
-QRect artifactRectToLogicalRect(const QRect& artifactRect, const QSize& artifactSize, const QRect& fullGeometry) {
-    if (!artifactRect.isValid() || artifactSize.isEmpty() || !fullGeometry.isValid())
-        return {};
-
-    const double scaleX = static_cast<double>(fullGeometry.width()) / std::max(1, artifactSize.width());
-    const double scaleY = static_cast<double>(fullGeometry.height()) / std::max(1, artifactSize.height());
-    const int x1 = fullGeometry.x() + static_cast<int>(std::floor(artifactRect.x() * scaleX));
-    const int y1 = fullGeometry.y() + static_cast<int>(std::floor(artifactRect.y() * scaleY));
-    const int x2 = fullGeometry.x() + static_cast<int>(std::ceil((artifactRect.x() + artifactRect.width()) * scaleX));
-    const int y2 = fullGeometry.y() + static_cast<int>(std::ceil((artifactRect.y() + artifactRect.height()) * scaleY));
-    return QRect(QPoint(x1, y1), QSize(std::max(1, x2 - x1), std::max(1, y2 - y1))).intersected(fullGeometry);
-}
-
 QRect logicalRectToImageRect(const QRect& logicalRect, const QRect& logicalGeometry, const QSize& imageSize) {
     const QRect clipped = logicalRect.intersected(logicalGeometry);
     if (!clipped.isValid() || !logicalGeometry.isValid() || imageSize.isEmpty())
@@ -651,362 +539,7 @@ QRect logicalRectToOutputRect(const QRect& logicalRect, const QRect& outputLogic
     return QRect(QPoint(x1, y1), QSize(std::max(1, x2 - x1), std::max(1, y2 - y1)));
 }
 
-QPointF superellipsePoint(const QPointF& center, double radius, double power, double signX, double signY, double theta) {
-    const double exponent = 2.0 / std::clamp(power, 1.0, 10.0);
-    const double x = std::pow(std::max(0.0, std::cos(theta)), exponent) * radius;
-    const double y = std::pow(std::max(0.0, std::sin(theta)), exponent) * radius;
-    return {center.x() + signX * x, center.y() + signY * y};
-}
-
-void appendSuperellipseCorner(QPainterPath& path,
-                              const QPointF& center,
-                              double radius,
-                              double power,
-                              double signX,
-                              double signY,
-                              double startTheta,
-                              double endTheta) {
-    const int steps = std::clamp(static_cast<int>(std::ceil(radius / 2.0)), 8, 32);
-    for (int i = 1; i <= steps; ++i) {
-        const double t = static_cast<double>(i) / steps;
-        path.lineTo(superellipsePoint(center, radius, power, signX, signY, startTheta + (endTheta - startTheta) * t));
-    }
-}
-
-QPainterPath roundedWindowFramePath(const QRectF& rawRect, double radius, double power) {
-    const QRectF rect = rawRect.normalized();
-    QPainterPath path;
-    if (!rect.isValid())
-        return path;
-
-    radius = std::clamp(radius, 0.0, std::min(rect.width(), rect.height()) / 2.0);
-    if (radius <= 0.0) {
-        path.addRect(rect);
-        return path;
-    }
-
-    constexpr double halfPi = 1.57079632679489661923;
-    const double left = rect.left();
-    const double top = rect.top();
-    const double right = rect.right();
-    const double bottom = rect.bottom();
-
-    path.moveTo(left + radius, top);
-    path.lineTo(right - radius, top);
-    appendSuperellipseCorner(path, {right - radius, top + radius}, radius, power, 1.0, -1.0, halfPi, 0.0);
-    path.lineTo(right, bottom - radius);
-    appendSuperellipseCorner(path, {right - radius, bottom - radius}, radius, power, 1.0, 1.0, 0.0, halfPi);
-    path.lineTo(left + radius, bottom);
-    appendSuperellipseCorner(path, {left + radius, bottom - radius}, radius, power, -1.0, 1.0, halfPi, 0.0);
-    path.lineTo(left, top + radius);
-    appendSuperellipseCorner(path, {left + radius, top + radius}, radius, power, -1.0, -1.0, 0.0, halfPi);
-    path.closeSubpath();
-    return path;
-}
-
-bool paintWindowBackground(QImage& background, hyprcapture::WindowBackground bg, QColor systemColor = {}) {
-    if (background.isNull() || bg == hyprcapture::WindowBackground::Transparent)
-        return false;
-
-    QPainter backgroundPainter(&background);
-    if (bg == hyprcapture::WindowBackground::Real) {
-        // A monitor image already contains the foreground. It cannot supply
-        // an independent background, especially after a scrolling extension.
-        return false;
-    }
-
-    if (bg == hyprcapture::WindowBackground::White)
-        backgroundPainter.fillRect(background.rect(), Qt::white);
-    else if (bg == hyprcapture::WindowBackground::Black)
-        backgroundPainter.fillRect(background.rect(), Qt::black);
-    else if (bg == hyprcapture::WindowBackground::FollowSystem)
-        backgroundPainter.fillRect(background.rect(), systemColor.isValid() ? systemColor : followSystemColor());
-    else
-        backgroundPainter.fillRect(background.rect(), QColor(30, 34, 38));
-    return true;
-}
-
-void clipWindowBackgroundToFrame(QImage& background,
-                                 const QRect& capturedLogicalGeometry,
-                                 const QRect& visibleLogicalGeometry,
-                                 double rounding,
-                                 double roundingPower) {
-    if (background.isNull() || !capturedLogicalGeometry.isValid() || !visibleLogicalGeometry.isValid())
-        return;
-
-    const QRect frame = logicalRectToImageRect(visibleLogicalGeometry, capturedLogicalGeometry, background.size());
-    if (!frame.isValid()) {
-        background.fill(Qt::transparent);
-        return;
-    }
-
-    const double scaleX = static_cast<double>(background.width()) / std::max(1, capturedLogicalGeometry.width());
-    const double scaleY = static_cast<double>(background.height()) / std::max(1, capturedLogicalGeometry.height());
-    const double radius = std::max(0.0, rounding) * std::min(scaleX, scaleY);
-
-    QImage mask = boundedImage(background.size(), QImage::Format_ARGB32_Premultiplied);
-    if (mask.isNull()) {
-        background.fill(Qt::transparent);
-        return;
-    }
-    mask.fill(Qt::transparent);
-    {
-        QPainter maskPainter(&mask);
-        maskPainter.setRenderHint(QPainter::Antialiasing, true);
-        maskPainter.fillPath(roundedWindowFramePath(QRectF(frame), radius, roundingPower), Qt::white);
-    }
-
-    QPainter backgroundPainter(&background);
-    backgroundPainter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-    backgroundPainter.drawImage(QPoint(0, 0), mask);
-}
-
-int transparentPixelsInRow(const QImage& image, const QRect& span, int y) {
-    if (image.format() != QImage::Format_RGBA8888 || y < 0 || y >= image.height())
-        return 0;
-
-    int transparent = 0;
-    const auto* row = image.constScanLine(y);
-    for (int x = span.left(); x <= span.right(); ++x) {
-        const auto* px = row + static_cast<qsizetype>(x) * 4;
-        if (px[3] == 0)
-            ++transparent;
-    }
-    return transparent;
-}
-
-void copyPatchPixel(QImage& target, const QImage& patch, int x, int y) {
-    auto* dst = target.scanLine(y) + static_cast<qsizetype>(x) * 4;
-    const auto* src = patch.constScanLine(y) + static_cast<qsizetype>(x) * 4;
-    dst[0] = src[0];
-    dst[1] = src[1];
-    dst[2] = src[2];
-    dst[3] = 255;
-}
-
-void repairMissingWindowTail(QImage& image, const QRect& fullGeometry, const QRect& visibleGeometry, const QImage& desktopImage, const QRect& desktopGeometry) {
-    if (image.isNull() || !fullGeometry.isValid() || !visibleGeometry.isValid() || desktopImage.isNull() || !desktopGeometry.isValid())
-        return;
-
-    if (image.format() != QImage::Format_RGBA8888)
-        image = image.convertToFormat(QImage::Format_RGBA8888);
-
-    const QRect visibleImageRect = projectedImageRect(visibleGeometry, fullGeometry, image.size());
-    if (!visibleImageRect.isValid() || visibleImageRect.width() < 8 || visibleImageRect.height() < 8)
-        return;
-
-    int tailStart = -1;
-    for (int y = visibleImageRect.bottom(); y >= visibleImageRect.top(); --y) {
-        const int transparent = transparentPixelsInRow(image, visibleImageRect, y);
-        if (transparent * 10 >= visibleImageRect.width() * 9)
-            tailStart = y;
-        else
-            break;
-    }
-    if (tailStart < 0 || visibleImageRect.bottom() - tailStart + 1 < 8)
-        return;
-
-    QImage visiblePatch(image.size(), QImage::Format_RGBA8888);
-    visiblePatch.fill(Qt::transparent);
-    {
-        QPainter patchPainter(&visiblePatch);
-        patchPainter.drawImage(visibleImageRect, desktopImage, projectedImageRect(visibleGeometry, desktopGeometry, desktopImage.size()));
-    }
-
-    const QRect visibleTailRect(visibleImageRect.left(), tailStart, visibleImageRect.width(), visibleImageRect.bottom() - tailStart + 1);
-    for (int y = visibleTailRect.top(); y <= visibleTailRect.bottom(); ++y) {
-        for (int x = visibleTailRect.left(); x <= visibleTailRect.right(); ++x) {
-            auto* dst = image.scanLine(y) + static_cast<qsizetype>(x) * 4;
-            if (dst[3] != 0)
-                continue;
-            const auto* src = visiblePatch.constScanLine(y) + static_cast<qsizetype>(x) * 4;
-            if (src[3] == 0)
-                continue;
-            copyPatchPixel(image, visiblePatch, x, y);
-        }
-    }
-}
-
 } // namespace
-
-InlineSelect::InlineSelect(QWidget* popupParent, QWidget* parent) : QWidget(parent), m_popupParent(popupParent) {
-    auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-
-    m_button = new QPushButton(this);
-    m_button->setCheckable(true);
-    m_button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_button->setLayoutDirection(Qt::RightToLeft);
-    m_button->setIconSize(QSize(kSelectArrowIconSize, kSelectArrowIconSize));
-    layout->addWidget(m_button);
-    connect(m_button, &QPushButton::clicked, this, [this] {
-        if (isPopupVisible())
-            hidePopup();
-        else
-            showPopup();
-    });
-
-    m_panel = new QFrame(m_popupParent);
-    m_panel->setObjectName("inlineSelectPopup");
-    m_panel->setAttribute(Qt::WA_StyledBackground);
-    m_panel->setStyleSheet(popupStyleSheet(QApplication::palette()));
-    m_panel->hide();
-
-    auto* panelLayout = new QVBoxLayout(m_panel);
-    panelLayout->setContentsMargins(0, 0, 0, 0);
-    auto* scroll = new QScrollArea(m_panel);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto* content = new QWidget(scroll);
-    scroll->setWidget(content);
-    panelLayout->addWidget(scroll);
-    m_panelLayout = new QVBoxLayout(content);
-    m_panelLayout->setContentsMargins(5, 5, 5, 5);
-    m_panelLayout->setSpacing(2);
-    updateButtonIcon();
-}
-
-void InlineSelect::addItems(const QStringList& items) {
-    m_items = items;
-    while (auto* item = m_panelLayout->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-
-    for (const auto& item : m_items) {
-        const auto found = m_labels.find(item);
-        const auto label = hyprcapture::ui::uiText(found == m_labels.end() ? item : found->second);
-        auto* button = new QPushButton(m_button->fontMetrics().elidedText(label, Qt::ElideRight, 380), m_panelLayout->parentWidget());
-        button->setToolTip(label);
-        button->setProperty("value", item);
-        button->setCheckable(true);
-        connect(button, &QPushButton::clicked, this, [this, item] { choose(item); });
-        m_panelLayout->addWidget(button);
-        // A live refresh must make new items participate in sizeHint now,
-        // before the popup is sized; Qt otherwise defers their visibility.
-        button->show();
-    }
-    m_panelLayout->invalidate();
-    m_panelLayout->activate();
-
-    int width = 0;
-    const auto metrics = m_button->fontMetrics();
-    for (const auto& item : m_items)
-        width = std::max(width, metrics.horizontalAdvance(buttonText(item)) + 42);
-    m_buttonWidth = m_compactWidth > 0 ? std::min(width, m_compactWidth) : width;
-    m_button->setMinimumWidth(m_buttonWidth);
-    m_button->setMaximumWidth(m_compactWidth > 0 ? m_compactWidth : QWIDGETSIZE_MAX);
-    m_panel->setMinimumWidth(std::min(width, 440));
-
-    if (m_current.isEmpty() && !m_items.isEmpty())
-        setCurrentText(m_items.first());
-    else setCurrentText(m_current);
-    if (isPopupVisible()) positionPopup();
-}
-
-void InlineSelect::setPrefix(const QString& prefix) {
-    m_prefix = hyprcapture::ui::uiText(prefix);
-    if (!m_current.isEmpty())
-        m_button->setText(buttonText(m_current));
-}
-
-void InlineSelect::setOnChanged(std::function<void()> onChanged) {
-    m_onChanged = std::move(onChanged);
-}
-
-void InlineSelect::setCurrentText(const QString& text) {
-    m_current = text;
-    const auto fullText = buttonText(text);
-    m_button->setToolTip(fullText + (m_hint.isEmpty() ? QString{} : "\n" + m_hint));
-    m_button->setText(m_compactWidth > 0 ? m_button->fontMetrics().elidedText(fullText, Qt::ElideRight, std::max(30, m_compactWidth - 42)) : fullText);
-    for (auto* button : m_panel->findChildren<QPushButton*>())
-        button->setChecked(button->property("value").toString() == text);
-}
-
-QString InlineSelect::currentText() const {
-    return m_current;
-}
-
-void InlineSelect::setControlVisible(bool visible) {
-    if (!visible) {
-        hidePopup();
-        m_button->hide();
-        m_button->setMinimumSize(0, 0);
-        m_button->setMaximumSize(0, 0);
-        setFixedSize(0, 0);
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-        setVisible(false);
-        updateGeometry();
-        return;
-    }
-
-    setVisible(visible);
-    setMinimumSize(0, 0);
-    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_button->show();
-    m_button->setMinimumWidth(m_buttonWidth);
-    m_button->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    adjustSize();
-    updateGeometry();
-}
-
-void InlineSelect::hidePopup() {
-    m_panel->hide();
-    m_button->setChecked(false);
-    updateButtonIcon();
-    if (g_openSelect == this)
-        g_openSelect = nullptr;
-}
-
-bool InlineSelect::isPopupVisible() const {
-    return m_panel->isVisible();
-}
-
-QString InlineSelect::buttonText(const QString& text) const {
-    const auto found = m_labels.find(text);
-    const auto label = hyprcapture::ui::uiText(found == m_labels.end() ? text : found->second);
-    if (m_prefix.isEmpty()) return label;
-    return m_prefix + QStringLiteral(": ") + label;
-}
-
-void InlineSelect::updateButtonIcon() {
-    if (!m_button)
-        return;
-    const double rotationDegrees = isPopupVisible() ? 180.0 : 0.0;
-    m_button->setIcon(toolbarIcon("keyboard_arrow_down", rotationDegrees));
-}
-
-void InlineSelect::positionPopup() {
-    m_panel->setFixedSize(std::min(std::max(160, m_panel->minimumWidth()), std::max(1, m_popupParent->width() - 16)),
-                          std::min(std::max(40, m_panelLayout->sizeHint().height() + 4), std::min(360, std::max(1, m_popupParent->height() - 16))));
-    QPoint pos = mapTo(m_popupParent, QPoint(0, height() + 5));
-    if (pos.x() + m_panel->width() > m_popupParent->width() - 8)
-        pos.setX(std::max(8, m_popupParent->width() - m_panel->width() - 8));
-    if (pos.y() + m_panel->height() > m_popupParent->height() - 8)
-        pos.setY(std::max(8, mapTo(m_popupParent, QPoint(0, 0)).y() - m_panel->height() - 5));
-    m_panel->move(pos);
-}
-
-void InlineSelect::showPopup() {
-    if (m_onOpening) m_onOpening();
-    if (g_openSelect && g_openSelect != this)
-        g_openSelect->hidePopup();
-    positionPopup();
-    m_panel->raise();
-    m_panel->show();
-    m_button->setChecked(true);
-    updateButtonIcon();
-    g_openSelect = this;
-}
-
-void InlineSelect::choose(const QString& text) {
-    setCurrentText(text);
-    hidePopup();
-    if (m_onChanged)
-        m_onChanged();
-}
 
 CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, QString sessionJson, QWidget* parent)
     : QMainWindow(parent), m_defaults(std::move(defaults)), m_mode(m_defaults.mode), m_quick(quick) {
@@ -1051,9 +584,7 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_desktopImage(source.m_desktopImage),
       m_desktopGeometry(source.m_desktopGeometry),
       m_sessionMonitorCount(source.m_sessionMonitorCount),
-      m_sessionWindowCount(source.m_sessionWindowCount),
-      m_monitorArtifacts(source.m_monitorArtifacts),
-      m_windowArtifacts(source.m_windowArtifacts) {
+      m_monitorArtifacts(source.m_monitorArtifacts) {
     initializeOverlay(overlayGeometry);
 }
 
@@ -1099,7 +630,6 @@ void CaptureOverlay::saveRememberedSettings() {
     auto snapshot = m_defaults;
     snapshot.mode = m_mode;
     snapshot.fullscreenScope = currentFullscreenScope();
-    snapshot.windowBackground = currentWindowBackground();
     if (!hyprcapture::ui::saveSettings(snapshot))
         qWarning("HyprCapture: could not save remembered settings");
 }
@@ -1128,12 +658,10 @@ void CaptureOverlay::setOverlayActive(bool active) {
         return;
 
     m_overlayActive = active;
-    hideOptionPopups();
     if (!active) {
         clearPendingConfirm();
         m_dragStart = {};
         m_dragEnd = {};
-        m_fullscreenClientSelected = false;
     }
     if (m_toolbar)
         m_toolbar->setVisible(active);
@@ -1154,10 +682,6 @@ void CaptureOverlay::adoptInteractionState(const CaptureOverlay& source) {
 
     m_mode = source.m_mode;
     m_recordError = source.m_recordError;
-    if (m_fullscreenScope)
-        m_fullscreenScope->setCurrentText(qString(hyprcapture::toString(source.currentFullscreenScope())));
-    if (m_windowBackground)
-        m_windowBackground->setCurrentText(qString(hyprcapture::toString(source.currentWindowBackground())));
     clearPendingConfirm();
     updateToolbarControlsForMode();
     updateStatus();
@@ -1188,7 +712,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
     }
 
     m_sessionMonitorCount = std::min(static_cast<int>(decoded->monitors.size()), kMaxSessionMonitors);
-    m_sessionWindowCount = std::min(static_cast<int>(decoded->windows.size()), kMaxSessionWindows);
     QStringList artifactFiles;
     qint64 remainingArtifactBytes = kMaxSessionArtifactBytes;
 
@@ -1199,9 +722,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         artifact.logicalGeometry = protocolRect(info.logicalGeometry);
         artifact.transform = info.transform;
         artifact.focused = info.focused;
-        artifact.workspaceWindowCount = info.workspaceWindowCount;
-        artifact.singleWorkspaceWindowClass = qString(info.singleWorkspaceWindowClass);
-        artifact.singleWorkspaceWindowTitle = qString(info.singleWorkspaceWindowTitle);
         const QString artifactPath = qString(info.artifactPath);
         const QString cursorArtifactPath = qString(info.cursorArtifactPath);
         artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
@@ -1222,37 +742,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         m_desktopGeometry = m_desktopGeometry.united(artifact.logicalGeometry);
         if (!artifact.image.isNull())
             m_monitorArtifacts.push_back(std::move(artifact));
-    }
-
-    for (std::size_t i = 0; i < decoded->windows.size() && i < kMaxSessionWindows; ++i) {
-        const auto& info = decoded->windows[i];
-        WindowArtifact artifact;
-        artifact.address = qString(info.address);
-        artifact.title = qString(info.title);
-        artifact.appClass = qString(info.appClass);
-        artifact.stagePreview = info.stagePreview;
-        artifact.selectionRounding = info.selectionRounding;
-        artifact.zIndex = info.zIndex;
-        artifact.focused = info.focused;
-        artifact.fullscreen = info.fullscreen;
-        artifact.visibleGeometry = protocolRect(info.visibleGeometry);
-        artifact.fullGeometry = protocolRect(info.fullGeometry);
-        if (info.selectionGeometry)
-            artifact.selectionGeometry = protocolRect(*info.selectionGeometry);
-        if (info.selectionClipGeometry)
-            artifact.selectionClipGeometry = protocolRect(*info.selectionClipGeometry);
-        artifact.rounding = info.rounding;
-        artifact.roundingPower = info.roundingPower;
-        artifact.borderSize = info.borderSize;
-        const QString artifactPath = qString(info.artifactPath);
-        const QString realBackgroundPath = qString(info.realBackgroundPath);
-        artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
-        artifact.realBackground =
-            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes);
-        artifactFiles.push_back(artifactPath);
-        artifactFiles.push_back(realBackgroundPath);
-        if (artifact.fullGeometry.isValid())
-            m_windowArtifacts.push_back(std::move(artifact));
     }
 
     cleanupArtifactFiles(artifactFiles);
@@ -1435,18 +924,13 @@ void CaptureOverlay::buildToolbar() {
         button->setChecked(mode == m_mode);
         group->addButton(button);
         layout->addWidget(button);
-        if (m_defaults.fushionMode && mode != hyprcapture::CaptureMode::Fullscreen) {
-            button->hide();
-            button->setFixedSize(0, 0);
-            button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-        }
         connect(button, &QPushButton::clicked, this, [this, mode] {
             if (m_editing && m_mode == mode)
                 return;
             const bool wasEditing = m_editing;
             const bool wasActiveMode = m_mode == mode;
             setMode(mode);
-            if (mode == hyprcapture::CaptureMode::Fullscreen && (m_defaults.fushionMode || wasActiveMode || wasEditing)) {
+            if (mode == hyprcapture::CaptureMode::Fullscreen && (wasActiveMode || wasEditing)) {
                 if (confirmBeforeCaptureEnabled())
                     beginPendingConfirm(hyprcapture::CaptureMode::Fullscreen);
                 else
@@ -1456,34 +940,6 @@ void CaptureOverlay::buildToolbar() {
     };
     addMode("Fullscreen", hyprcapture::CaptureMode::Fullscreen, toolbarIcon("screenshot_monitor"));
     addMode("Region", hyprcapture::CaptureMode::Region, toolbarIcon("select_all"));
-    addMode("Window", hyprcapture::CaptureMode::Window, toolbarIcon("select_window"));
-
-    m_fullscreenScope = new InlineSelect(this, m_toolbar);
-    m_fullscreenScope->setPrefix("Full");
-    m_fullscreenScope->addItems(QStringList{"all", "current", "per-monitor"});
-    m_fullscreenScope->setCurrentText(qString(hyprcapture::toString(m_defaults.fullscreenScope)));
-        m_fullscreenScope->setOnChanged([this] {
-        if (m_editing) {
-            m_editImageRect = captureRectForMode();
-            if (!rect().contains(m_editImageRect))
-                m_editImageRect = {};
-            refreshInPlaceImage();
-        }
-        update();
-    });
-    layout->addWidget(m_fullscreenScope);
-
-    m_windowBackground = new InlineSelect(this, m_toolbar);
-    m_windowBackground->setObjectName("windowBackground");
-    m_windowBackground->setPrefix("Bg");
-    m_windowBackground->addItems(QStringList{"follow-system", "white", "black", "real", "transparent"});
-    m_windowBackground->setCurrentText(qString(hyprcapture::toString(m_defaults.windowBackground)));
-    m_windowBackground->setOnChanged([this] {
-        if (m_editing)
-            refreshInPlaceImage();
-        updateStatus();
-    });
-    layout->addWidget(m_windowBackground);
 
     auto* cancel = new QPushButton(m_toolbar);
     cancel->setObjectName("captureCancel");
@@ -1558,7 +1014,6 @@ void CaptureOverlay::fadeOutThen(std::function<void()> finished) {
         return;
     m_fadeOutStarted = true;
 
-    hideOptionPopups();
 
     runOverlayFade(m_overlayOpacity, 0.0, [this, finished = std::move(finished)]() mutable {
         hide();
@@ -1592,19 +1047,12 @@ void CaptureOverlay::showEvent(QShowEvent* event) {
         QTimer::singleShot(0, this, &CaptureOverlay::refreshInitialCursorPosition);
 }
 
-void CaptureOverlay::hideOptionPopups() {
-    if (m_fullscreenScope)
-        m_fullscreenScope->hidePopup();
-    if (m_windowBackground)
-        m_windowBackground->hidePopup();
-}
-
 bool CaptureOverlay::confirmBeforeCaptureEnabled() const {
     return m_confirmBeforeCapture;
 }
 
 bool CaptureOverlay::pendingConfirmActive() const {
-    return confirmBeforeCaptureEnabled() && m_pendingConfirm;
+    return m_pendingConfirm;
 }
 
 bool CaptureOverlay::regionSelectionValid(const QRect& selection) const {
@@ -1622,37 +1070,16 @@ void CaptureOverlay::updateConfirmButtonVisibility() {
     if (!m_confirmButton)
         return;
 
-    const bool targetValid = pendingConfirmActive() &&
-        (m_mode == hyprcapture::CaptureMode::Fullscreen ||
-         (m_mode == hyprcapture::CaptureMode::Region && regionSelectionValid(normalizedSelection())) ||
-         (m_mode == hyprcapture::CaptureMode::Window && selectedWindow()));
-
-    if (!targetValid) {
-        m_confirmButton->hide();
-        m_confirmButton->setFixedSize(0, 0);
-        m_confirmButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-        return;
-    }
-
     m_confirmButton->setVisible(true);
     m_confirmButton->setFixedSize(36, 32);
     m_confirmButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
 
 void CaptureOverlay::beginPendingConfirm(hyprcapture::CaptureMode mode) {
-    if (!confirmBeforeCaptureEnabled()) {
-        finishCapture();
-        return;
-    }
-
     m_mode = mode;
     m_pendingConfirm = true;
     m_confirmDragMode = ConfirmDragMode::None;
     m_dragging = false;
-    if (mode != hyprcapture::CaptureMode::Window) {
-        m_selectedWindowIndex = -1;
-        resetWindowCycle();
-    }
     updateToolbarControlsForMode();
     updateStatus();
     update();
@@ -1662,19 +1089,22 @@ void CaptureOverlay::clearPendingConfirm() {
     m_pendingConfirm = false;
     m_confirmDragMode = ConfirmDragMode::None;
     m_dragging = false;
-    m_selectedWindowIndex = -1;
-    resetWindowCycle();
     setCursor(Qt::CrossCursor);
     updateConfirmButtonVisibility();
 }
 
 void CaptureOverlay::confirmPendingCapture() {
-    if (!pendingConfirmActive())
+    if (!pendingConfirmActive()) {
+        // Idle toolbar: Capture acts immediately on a valid fullscreen or
+        // region target instead of waiting for a pending confirmation.
+        if (m_mode == hyprcapture::CaptureMode::Fullscreen)
+            finishCapture();
+        else if (m_mode == hyprcapture::CaptureMode::Region && regionSelectionValid(normalizedSelection()))
+            finishCapture();
         return;
+    }
 
     if (m_mode == hyprcapture::CaptureMode::Region && !regionSelectionValid(normalizedSelection()))
-        return;
-    if (m_mode == hyprcapture::CaptureMode::Window && !selectedWindow())
         return;
 
     m_pendingConfirm = false;
@@ -1796,12 +1226,10 @@ QRect CaptureOverlay::regionSelectionForDrag(const QPoint& point) const {
 }
 
 void CaptureOverlay::setMode(hyprcapture::CaptureMode mode) {
-    hideOptionPopups();
     if (m_editing)
         leaveInPlaceEdit();
 
     clearPendingConfirm();
-    m_fullscreenClientSelected = false;
     m_mode = mode;
     updateToolbarControlsForMode();
     updateStatus();
@@ -1813,19 +1241,10 @@ void CaptureOverlay::updateToolbarControlsForMode() {
         cancel->setVisible(!m_editing);
     for (auto* button : m_toolbar->findChildren<QPushButton*>("captureModeButton")) {
         const auto mode = hyprcapture::parseCaptureMode(button->property("captureMode").toString().toStdString());
-        const bool visible = (m_editing || !m_defaults.fushionMode || mode == hyprcapture::CaptureMode::Fullscreen);
-        button->setVisible(visible);
-        button->setFixedSize(visible ? QSize(36, 32) : QSize(0, 0));
+        button->setVisible(true);
+        button->setFixedSize(QSize(36, 32));
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         button->setChecked(mode == m_mode);
-    }
-    if (m_fullscreenScope) {
-        const bool visible = hasMultipleMonitors() && (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Fullscreen);
-        m_fullscreenScope->setControlVisible(visible);
-    }
-
-    if (m_windowBackground) {
-        const bool visible = (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Window);
-        m_windowBackground->setControlVisible(visible);
     }
 
     updateConfirmButtonVisibility();
@@ -1841,23 +1260,9 @@ bool CaptureOverlay::hasMultipleMonitors() const {
 }
 
 hyprcapture::FullscreenScope CaptureOverlay::currentFullscreenScope() const {
-    if (!m_fullscreenScope || !hasMultipleMonitors())
+    if (!hasMultipleMonitors())
         return hyprcapture::FullscreenScope::All;
-    return hyprcapture::parseFullscreenScope(m_fullscreenScope->currentText().toStdString(), m_defaults.fullscreenScope);
-}
-
-hyprcapture::WindowBackground CaptureOverlay::currentWindowBackground() const {
-    if (!m_windowBackground)
-        return m_defaults.windowBackground;
-    return hyprcapture::parseWindowBackground(m_windowBackground->currentText().toStdString(), m_defaults.windowBackground);
-}
-
-hyprcapture::DecorationPolicy CaptureOverlay::currentWindowBorder() const {
-    return m_defaults.windowBorder;
-}
-
-hyprcapture::DecorationPolicy CaptureOverlay::currentWindowShadow() const {
-    return m_defaults.windowShadow;
+    return m_defaults.fullscreenScope;
 }
 
 void CaptureOverlay::paintDesktop(QPainter& painter, const QRect& target) const {
@@ -1941,19 +1346,6 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     painter.setOpacity(m_overlayOpacity);
 
     paintDesktop(painter, rect());
-    struct WindowHighlight {
-        QRect target;
-        double radius;
-        QRect clip;
-    };
-    const auto windowHighlight = [this](const WindowArtifact& window, bool outline = false) {
-        const bool overview = hasOverviewSelectionGeometry(window);
-        const QRect geometry = overview || outline ?
-            hyprcapture::ui::selectionOutlineGeometry(window.selectionGeometry.isValid() ? window.selectionGeometry : windowFrameGeometry(window),
-                                                      window.selectionClipGeometry, m_overlayLogicalGeometry) : windowFrameGeometry(window);
-        return WindowHighlight{globalToLocalRect(geometry), windowFrameRadius(window, true),
-                               overview ? globalToLocalRect(window.selectionClipGeometry) : QRect{}};
-    };
     painter.save();
     QPainterPath dim;
     dim.addRect(rect());
@@ -1973,60 +1365,22 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     // The mask follows the selection.
     if (m_editing && m_editor) {
         undimmed.addRect(m_editor->canvasGeometry());
-        if (m_mode == hyprcapture::CaptureMode::Window) {
-            if (const auto* window = selectedWindow()) {
-                const bool crop = (currentWindowBorder() == hyprcapture::DecorationPolicy::Remove ||
-                                   currentWindowShadow() == hyprcapture::DecorationPolicy::Remove) &&
-                                  window->fullGeometry.contains(window->visibleGeometry);
-                const QRect source = crop ? window->visibleGeometry : window->fullGeometry;
-                if (source.isValid()) {
-                    const QRect canvas = m_editor->canvasGeometry();
-                    QTransform transform;
-                    transform.translate(canvas.x(), canvas.y());
-                    transform.scale(double(canvas.width()) / source.width(), double(canvas.height()) / source.height());
-                    transform.translate(-source.x(), -source.y());
-                    const auto frame = roundedWindowFramePath(crop ? window->visibleGeometry : windowFrameGeometry(*window),
-                                                              crop ? window->rounding : windowFrameRadius(*window, false),
-                                                              window->roundingPower);
-                    undimmed = undimmed.intersected(transform.map(frame));
-                }
-            }
-        }
     }
     else if (m_mode == hyprcapture::CaptureMode::Fullscreen) {
         undimmed.setFillRule(Qt::WindingFill);
         for (const auto& preview : fullscreenPreview) undimmed.addRect(preview);
     }
-    else if ((m_mode==hyprcapture::CaptureMode::Region || m_defaults.fushionMode) && normalizedSelection().width()>4 && normalizedSelection().height()>4)
+    else if (m_mode==hyprcapture::CaptureMode::Region && normalizedSelection().width()>4 && normalizedSelection().height()>4)
         undimmed.addRect(normalizedSelection().intersected(regionCaptureBounds()));
-    else if (m_mode==hyprcapture::CaptureMode::Window || m_defaults.fushionMode) {
-        if (const auto* window=hoveredWindow()) {
-            const auto highlight = windowHighlight(*window);
-            if (highlight.target.isValid()) {
-                undimmed = roundedWindowFramePath(highlight.target, highlight.radius, window->roundingPower);
-                if (highlight.clip.isValid()) {
-                    QPainterPath clip;
-                    clip.addRect(highlight.clip);
-                    undimmed = undimmed.intersected(clip);
-                }
-            }
-        }
-        else if (m_defaults.fushionMode && !pendingConfirmActive()) {
-            const QPoint localCursor = globalToLocalRect(QRect(cursorLogicalPosition(), QSize(1, 1))).topLeft();
-            undimmed.addRect(localScreenRectAt(localCursor));
-        }
-    }
     painter.setClipPath(dim.subtracted(undimmed));
     painter.fillRect(rect(), QColor(0, 0, 0, 80));
     painter.restore();
     if (m_editing)
         return;
 
-    const bool fusionGesture = m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen;
-    const bool fusionTargetPreview = fusionGesture && !pendingConfirmActive();
     const QRect sel = normalizedSelection().intersected(regionCaptureBounds());
     const bool selectionLargeEnough = sel.width() > 4 && sel.height() > 4;
-    const bool selectionVisible = selectionLargeEnough || (m_dragging && !fusionTargetPreview);
+    const bool selectionVisible = selectionLargeEnough || m_dragging;
     const auto drawFullscreenPreview = [this, &painter](const QRect& cap) {
         if (!cap.isValid())
             return;
@@ -2042,7 +1396,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
         const QRectF frame = QRectF(cap).adjusted(inset, inset, -inset, -inset);
         painter.drawPath(hyprcapture::ui::screenPreviewPath(frame, radii));
     };
-    if ((m_mode == hyprcapture::CaptureMode::Region || fusionGesture) && selectionVisible) {
+    if (m_mode == hyprcapture::CaptureMode::Region && selectionVisible) {
         paintDesktop(painter, sel);
         painter.setPen(QPen(QColor(255, 255, 255, 230), 2));
         painter.drawRect(sel.adjusted(0, 0, -1, -1));
@@ -2061,40 +1415,6 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
             paintDesktop(painter, cap);
             drawFullscreenPreview(cap);
         }
-    } else if (fusionTargetPreview && !hoveredWindow()) {
-        const QPoint localCursor = globalToLocalRect(QRect(cursorLogicalPosition(), QSize(1, 1))).topLeft();
-        const QRect  cap = localScreenRectAt(localCursor);
-        drawFullscreenPreview(cap);
-    } else if (m_mode == hyprcapture::CaptureMode::Window || fusionGesture) {
-        const auto* window = hoveredWindow();
-        const auto* selected = selectedWindow();
-        if (window) {
-            const auto highlight = windowHighlight(*window);
-            painter.save();
-            painter.setClipPath(roundedWindowFramePath(highlight.target, highlight.radius, window->roundingPower), Qt::IntersectClip);
-            if (highlight.clip.isValid())
-                painter.setClipRect(highlight.clip, Qt::IntersectClip);
-            paintDesktop(painter, highlight.target);
-            painter.restore();
-        }
-        for (const auto& candidate : m_windowArtifacts) {
-            const auto highlight = windowHighlight(candidate, true);
-            if (!highlight.target.isValid())
-                continue;
-            const bool isSelected = &candidate == selected;
-            const bool isHovered = &candidate == window;
-            const int penWidth = isSelected ? 3 : (isHovered ? 2 : 1);
-            QPen pen(isSelected ? QColor(255, 255, 255, 245) : (isHovered ? QColor(255, 255, 255, 210) : QColor(255, 255, 255, 110)), penWidth);
-            pen.setJoinStyle(Qt::RoundJoin);
-            painter.save();
-            if (highlight.clip.isValid())
-                painter.setClipRect(highlight.clip, Qt::IntersectClip);
-            painter.setPen(pen);
-            painter.setBrush(Qt::NoBrush);
-            const QRectF alignedTarget = QRectF(highlight.target).adjusted(0.5, 0.5, -0.5, -0.5);
-            painter.drawPath(roundedWindowFramePath(alignedTarget, highlight.radius, candidate.roundingPower));
-            painter.restore();
-        }
     }
 }
 
@@ -2106,7 +1426,6 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     if (m_toolbar->geometry().contains(event->pos()))
         return;
     rememberCursorLocalPosition(event->position());
-    hideOptionPopups();
     if (event->button() != Qt::LeftButton)
         return;
 
@@ -2125,32 +1444,6 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
             update();
             return;
         }
-
-        if (m_mode == hyprcapture::CaptureMode::Window) {
-            m_confirmDragMode = ConfirmDragMode::NewSelection;
-            m_confirmDragStart = clampedToRect(event->pos(), regionCaptureBounds());
-            m_confirmDragStartSelection = QRect{};
-            m_dragStart = m_confirmDragStart;
-            m_dragEnd = m_confirmDragStart;
-            m_dragging = true;
-            setCursor(Qt::CrossCursor);
-            updateStatus();
-            update();
-            return;
-        }
-
-        return;
-    }
-
-    if (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen) {
-        m_recordError.clear();
-        m_mode = hyprcapture::CaptureMode::Region;
-        m_dragging = true;
-        m_dragStart = event->pos();
-        m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-        updateStatus();
-        update();
-        return;
     }
 
     if (m_mode == hyprcapture::CaptureMode::Fullscreen) {
@@ -2160,9 +1453,6 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
             finishCapture();
         return;
     }
-
-    if (m_mode == hyprcapture::CaptureMode::Window)
-        return;
 
     m_dragging = true;
     m_recordError.clear();
@@ -2186,37 +1476,8 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
             updateSelectionPaint();
             return;
         }
-        if (m_mode == hyprcapture::CaptureMode::Window) {
-            if (m_dragging) {
-                m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-                if (regionSelectionValid(normalizedSelection())) {
-                    m_mode = hyprcapture::CaptureMode::Region;
-                    m_selectedWindowIndex = -1;
-                    resetWindowCycle();
-                    updateToolbarControlsForMode();
-                    updateConfirmCursor(event->pos());
-                }
-            }
-            updateStatus();
-            // Leaving Window mode drops every candidate outline.
-            m_mode == hyprcapture::CaptureMode::Window ? updateSelectionPaint() : update();
-            return;
-        }
     }
 
-    if (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen) {
-        if (m_dragging)
-            m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-        updateStatus();
-        updateSelectionPaint();
-        return;
-    }
-
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        updateStatus();
-        updateSelectionPaint();
-        return;
-    }
     if (!m_dragging)
         return;
     m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
@@ -2242,209 +1503,34 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* event) {
             updateConfirmCursor(event->pos());
             updateStatus();
             update();
-            return;
-        }
-
-        if (m_mode == hyprcapture::CaptureMode::Window) {
-            if (m_dragging) {
-                m_dragging = false;
-                m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-                if (regionSelectionValid(normalizedSelection())) {
-                    m_mode = hyprcapture::CaptureMode::Region;
-                    m_confirmDragMode = ConfirmDragMode::None;
-                    m_selectedWindowIndex = -1;
-                    resetWindowCycle();
-                    updateToolbarControlsForMode();
-                    updateConfirmCursor(event->pos());
-                    updateStatus();
-                    update();
-                    return;
-                }
-                m_confirmDragMode = ConfirmDragMode::None;
-            }
-
-            const int index = rawHoveredWindowIndex();
-            resetWindowCycle();
-            if (index >= 0)
-                m_selectedWindowIndex = index;
-            if (selectedWindowUsesOverviewSelection()) {
-                m_pendingConfirm = false;
-                finishCapture();
-                return;
-            }
-            updateStatus();
-            update();
-            return;
-        }
-
-        return;
-    }
-
-    if (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen) {
-        if (!m_dragging)
-            return;
-
-        m_dragging = false;
-        m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-        const QRect selection = normalizedSelection().intersected(regionCaptureBounds());
-        if (selection.width() > 4 && selection.height() > 4) {
-            m_mode = hyprcapture::CaptureMode::Region;
-            resetWindowCycle(true);
-            if (confirmBeforeCaptureEnabled())
-                beginPendingConfirm(hyprcapture::CaptureMode::Region);
-            else
-                finishCapture();
-            return;
-        }
-
-        const int windowIndex = hoveredWindowIndex();
-        if (windowIndex >= 0) {
-            m_mode = hyprcapture::CaptureMode::Window;
-            m_selectedWindowIndex = windowIndex;
-            if (m_defaults.captureFullscreenClientsAsMonitor && !m_windowArtifacts[static_cast<std::size_t>(windowIndex)].stagePreview &&
-                m_windowArtifacts[static_cast<std::size_t>(windowIndex)].fullscreen) {
-                m_fullscreenClientSelected = true;
-                m_mode = hyprcapture::CaptureMode::Fullscreen;
-                if (m_fullscreenScope)
-                    m_fullscreenScope->setCurrentText(QStringLiteral("current"));
-                if (confirmBeforeCaptureEnabled())
-                    beginPendingConfirm(hyprcapture::CaptureMode::Fullscreen);
-                else
-                    finishCapture();
-                return;
-            }
-            if (confirmBeforeCaptureEnabled() && !selectedWindowUsesOverviewSelection())
-                beginPendingConfirm(hyprcapture::CaptureMode::Window);
-            else
-                finishCapture();
-            return;
-        }
-
-        m_fullscreenClientSelected = false;
-        m_selectedWindowIndex = -1;
-        m_mode = hyprcapture::CaptureMode::Fullscreen;
-        if (m_fullscreenScope)
-            m_fullscreenScope->setCurrentText(QStringLiteral("current"));
-        if (confirmBeforeCaptureEnabled())
-            beginPendingConfirm(hyprcapture::CaptureMode::Fullscreen);
-        else
-            finishCapture();
-        return;
-    }
-
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        const int windowIndex = hoveredWindowIndex();
-        if (windowIndex >= 0)
-            m_selectedWindowIndex = windowIndex;
-        if (windowIndex >= 0 && m_defaults.captureFullscreenClientsAsMonitor &&
-            !m_windowArtifacts[static_cast<std::size_t>(windowIndex)].stagePreview &&
-            m_windowArtifacts[static_cast<std::size_t>(windowIndex)].fullscreen) {
-            m_fullscreenClientSelected = true;
-            m_mode = hyprcapture::CaptureMode::Fullscreen;
-            if (m_fullscreenScope)
-                m_fullscreenScope->setCurrentText(QStringLiteral("current"));
-            if (confirmBeforeCaptureEnabled())
-                beginPendingConfirm(hyprcapture::CaptureMode::Fullscreen);
-            else
-                finishCapture();
-            return;
-        }
-        if (confirmBeforeCaptureEnabled() && !selectedWindowUsesOverviewSelection()) {
-            if (m_selectedWindowIndex >= 0)
-                beginPendingConfirm(hyprcapture::CaptureMode::Window);
-        } else {
-            finishCapture();
         }
         return;
     }
+
     m_dragging = false;
     m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
-    const QRect selection = normalizedSelection().intersected(regionCaptureBounds());
-    if (m_mode != hyprcapture::CaptureMode::Region || (selection.width() > 4 && selection.height() > 4)) {
-        if (confirmBeforeCaptureEnabled())
-            beginPendingConfirm(m_mode);
-        else
+    if (m_mode == hyprcapture::CaptureMode::Region) {
+        if (!regionSelectionValid(normalizedSelection()))
+            return;
+        // In-place editing opens on release; plain region capture waits for
+        // explicit confirmation (Enter or the Capture button).
+        if (m_defaults.inPlaceEditToolbar || m_quick)
             finishCapture();
+        else
+            beginPendingConfirm(hyprcapture::CaptureMode::Region);
+        return;
     }
+
+    if (confirmBeforeCaptureEnabled())
+        beginPendingConfirm(hyprcapture::CaptureMode::Fullscreen);
+    else
+        finishCapture();
 }
 
 void CaptureOverlay::wheelEvent(QWheelEvent* event) {
-    if (m_editing || m_finishing) {
-        event->accept();
-        return;
-    }
-    if (!requestActivation()) {
-        event->accept();
-        return;
-    }
-
-    const QPoint localPosition = event->position().toPoint();
-    if (m_toolbar && m_toolbar->geometry().contains(localPosition)) {
-        QMainWindow::wheelEvent(event);
-        return;
-    }
-
-    rememberCursorLocalPosition(event->position());
-    if (!windowWheelSelectionEnabled()) {
-        QMainWindow::wheelEvent(event);
-        return;
-    }
-
-    const QPoint angleDelta = event->angleDelta();
-    const QPoint pixelDelta = event->pixelDelta();
-    const QPoint effectiveDelta = angleDelta.y() != 0 ? angleDelta : pixelDelta;
-    if (effectiveDelta.y() == 0 || std::abs(effectiveDelta.x()) > std::abs(effectiveDelta.y())) {
-        QMainWindow::wheelEvent(event);
-        return;
-    }
-
-    const auto candidates = currentMonitorWindowCandidates();
-    if (candidates.size() < 2) {
-        resetWindowCycle(m_windowCycleActive);
-        QMainWindow::wheelEvent(event);
-        return;
-    }
-
-    if (candidates != m_windowCycleCandidates) {
-        const bool clearSelectedWindow = m_windowCycleActive;
-        resetWindowCycle(clearSelectedWindow);
-        m_windowCycleCandidates = candidates;
-    }
-    if (event->phase() == Qt::ScrollBegin)
-        m_windowWheelStepState = {};
-
-    const int steps = hyprcapture::ui::consumeWindowWheelSteps(angleDelta, pixelDelta, event->inverted(), m_windowWheelStepState);
-    event->accept();
-    if (steps == 0)
-        return;
-
-    if (!m_windowCycleActive) {
-        int focusedWindowIndex = -1;
-        for (const int candidate : m_windowCycleCandidates) {
-            if (candidate >= 0 && candidate < static_cast<int>(m_windowArtifacts.size()) &&
-                m_windowArtifacts[static_cast<std::size_t>(candidate)].focused) {
-                focusedWindowIndex = candidate;
-                break;
-            }
-        }
-        m_windowCyclePosition =
-            hyprcapture::ui::windowSelectionStartPosition(m_windowCycleCandidates, focusedWindowIndex);
-        m_windowCycleActive = m_windowCyclePosition >= 0;
-    }
-
-    m_windowCyclePosition = hyprcapture::ui::stepWindowSelectionPosition(
-        m_windowCyclePosition, steps, static_cast<int>(m_windowCycleCandidates.size()));
-    const int targetIndex = windowCycleTargetIndex();
-    if (targetIndex < 0) {
-        resetWindowCycle(true);
-        updateStatus();
-        update();
-        return;
-    }
-
-    m_selectedWindowIndex = targetIndex;
-    updateStatus();
-    update();
+    if (!m_editing && !m_finishing)
+        requestActivation();
+    QMainWindow::wheelEvent(event);
 }
 
 void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
@@ -2464,34 +1550,9 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
             confirmPendingCapture();
             return;
         }
-
-        if (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen) {
-            const QRect selection = normalizedSelection().intersected(regionCaptureBounds());
-            if (selection.width() > 4 && selection.height() > 4) {
-                m_mode = hyprcapture::CaptureMode::Region;
-                if (confirmBeforeCaptureEnabled()) {
-                    beginPendingConfirm(hyprcapture::CaptureMode::Region);
-                    return;
-                }
-            } else if (const int windowIndex = hoveredWindowIndex(); windowIndex >= 0) {
-                m_mode = hyprcapture::CaptureMode::Window;
-                m_selectedWindowIndex = windowIndex;
-                if (confirmBeforeCaptureEnabled()) {
-                    beginPendingConfirm(hyprcapture::CaptureMode::Window);
-                    return;
-                }
-            } else {
+        if (confirmBeforeCaptureEnabled()) {
+            if (m_mode == hyprcapture::CaptureMode::Region && !regionSelectionValid(normalizedSelection()))
                 return;
-            }
-        } else if (confirmBeforeCaptureEnabled()) {
-            if (m_mode == hyprcapture::CaptureMode::Window) {
-                const int windowIndex = hoveredWindowIndex();
-                if (windowIndex < 0)
-                    return;
-                m_selectedWindowIndex = windowIndex;
-            } else if (m_mode == hyprcapture::CaptureMode::Region && !regionSelectionValid(normalizedSelection())) {
-                return;
-            }
             beginPendingConfirm(m_mode);
             return;
         }
@@ -2511,12 +1572,6 @@ QRect CaptureOverlay::normalizedSelection() const {
 QRect CaptureOverlay::captureRectForMode() const {
     if (m_mode == hyprcapture::CaptureMode::Region && normalizedSelection().isValid())
         return normalizedSelection().intersected(regionCaptureBounds());
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        const auto* window = selectedWindow() ? selectedWindow() : hoveredWindow();
-        if (window)
-            return globalToLocalRect(windowFrameGeometry(*window));
-        return {};
-    }
     return fullscreenCaptureRect();
 }
 
@@ -2582,22 +1637,10 @@ QRect CaptureOverlay::selectionPaintBounds() const {
     // Everything paintEvent draws that follows the cursor or selection; the
     // dim mask elsewhere is static, so only this area needs repainting.
     QRect bounds;
-    const auto addWindow = [&](const WindowArtifact* window) {
-        if (!window)
-            return;
-        const QRect selection = window->selectionGeometry.isValid() ? window->selectionGeometry : windowFrameGeometry(*window);
-        bounds |= globalToLocalRect(windowFrameGeometry(*window));
-        bounds |= globalToLocalRect(hyprcapture::ui::selectionOutlineGeometry(selection, window->selectionClipGeometry, m_overlayLogicalGeometry));
-    };
     if (m_mode == hyprcapture::CaptureMode::Fullscreen)
         bounds |= fullscreenCaptureRect();
-    else {
+    else
         bounds |= normalizedSelection().intersected(regionCaptureBounds());
-        addWindow(hoveredWindow());
-        addWindow(selectedWindow());
-        if (m_defaults.fushionMode)
-            bounds |= localScreenRectAt(globalToLocalRect(QRect(cursorLogicalPosition(), QSize(1, 1))).topLeft());
-    }
     const int margin = kSelectionHandlePaintSize / 2 + 3;
     return bounds.isValid() ? bounds.adjusted(-margin, -margin, margin, margin) : QRect{};
 }
@@ -2704,309 +1747,8 @@ void CaptureOverlay::refreshInitialCursorPosition() {
     update();
 }
 
-QRect CaptureOverlay::windowFrameGeometry(const WindowArtifact& window) const {
-    QRect frame = window.visibleGeometry.isValid() ? window.visibleGeometry : window.fullGeometry;
-    const int border = window.fullscreen ? 0 : std::max(0, static_cast<int>(std::lround(window.borderSize)));
-    if (border > 0)
-        frame = frame.adjusted(-border, -border, border, border);
-    return frame;
-}
-
-QRect CaptureOverlay::windowSelectionGeometry(const WindowArtifact& window) const {
-    const QRect selection = window.selectionGeometry.isValid() ? window.selectionGeometry : windowFrameGeometry(window);
-    return hyprcapture::ui::clippedSelectionGeometry(selection, window.selectionClipGeometry);
-}
-
-bool CaptureOverlay::hasOverviewSelectionGeometry(const WindowArtifact& window) const {
-    return window.stagePreview || (window.selectionGeometry.isValid() && window.selectionGeometry != windowFrameGeometry(window));
-}
-
-bool CaptureOverlay::selectedWindowUsesOverviewSelection() const {
-    const auto* window = selectedWindow();
-    return window && hasOverviewSelectionGeometry(*window);
-}
-
-double CaptureOverlay::windowFrameRadius(const WindowArtifact& window, bool selection) const {
-    if (selection && window.stagePreview && window.selectionRounding)
-        return *window.selectionRounding;
-    if (window.fullscreen || window.rounding <= 0.0)
-        return 0.0;
-
-    const double power = std::clamp(window.roundingPower, 1.0, 10.0);
-    const double border = std::max(0.0, window.borderSize);
-    const double correction = border * (std::sqrt(2.0) - 1.0) * std::max(2.0 - power, 0.0);
-    double radius = std::max(0.0, window.rounding + border - correction);
-    if (selection && window.stagePreview && window.selectionGeometry.isValid() && window.visibleGeometry.isValid()) {
-        // Use the un-clipped preview: clipping a card does not change its scale.
-        const double scale = std::min(double(window.selectionGeometry.width()) / window.visibleGeometry.width(),
-                                      double(window.selectionGeometry.height()) / window.visibleGeometry.height());
-        radius *= scale;
-    }
-    return radius;
-}
-
-int CaptureOverlay::rawHoveredWindowIndex() const {
-    const QPoint global = cursorLogicalPosition();
-    for (const int candidate : currentMonitorWindowCandidates()) {
-        if (candidate >= 0 && candidate < static_cast<int>(m_windowArtifacts.size()) &&
-            windowSelectionGeometry(m_windowArtifacts[static_cast<std::size_t>(candidate)]).contains(global))
-            return candidate;
-    }
-    return -1;
-}
-
-int CaptureOverlay::hoveredWindowIndex() const {
-    const int cycled = windowCycleTargetIndex();
-    return cycled >= 0 ? cycled : rawHoveredWindowIndex();
-}
-
-const CaptureOverlay::WindowArtifact* CaptureOverlay::hoveredWindow() const {
-    const int index = hoveredWindowIndex();
-    if (index < 0)
-        return nullptr;
-    return &m_windowArtifacts[static_cast<std::size_t>(index)];
-}
-
-CaptureOverlay::WindowArtifact* CaptureOverlay::hoveredWindow() {
-    return const_cast<WindowArtifact*>(std::as_const(*this).hoveredWindow());
-}
-
-const CaptureOverlay::WindowArtifact* CaptureOverlay::selectedWindow() const {
-    if (m_selectedWindowIndex < 0 || m_selectedWindowIndex >= static_cast<int>(m_windowArtifacts.size()))
-        return nullptr;
-    return &m_windowArtifacts[static_cast<std::size_t>(m_selectedWindowIndex)];
-}
-
-CaptureOverlay::WindowArtifact* CaptureOverlay::selectedWindow() {
-    return const_cast<WindowArtifact*>(std::as_const(*this).selectedWindow());
-}
-
-const CaptureOverlay::WindowArtifact* CaptureOverlay::filenameWindow() const {
-    if (const auto* selected = selectedWindow()) {
-        if (m_mode == hyprcapture::CaptureMode::Window || (m_mode == hyprcapture::CaptureMode::Fullscreen && m_fullscreenClientSelected))
-            return selected;
-    }
-    const auto focused = std::ranges::find_if(m_windowArtifacts, [](const WindowArtifact& window) { return window.focused; });
-    return focused == m_windowArtifacts.end() ? nullptr : &*focused;
-}
-
 hyprcapture::FilenameMetadata CaptureOverlay::resolvedFilenameMetadata() const {
-    const auto metadataForWindow = [](const WindowArtifact* window) {
-        return window ? hyprcapture::FilenameMetadata{.windowClass = window->appClass.toStdString(), .windowTitle = window->title.toStdString()}
-                      : hyprcapture::FilenameMetadata{};
-    };
-
-    const auto* selected = selectedWindow();
-    if (!selected && m_mode == hyprcapture::CaptureMode::Window)
-        selected = hoveredWindow();
-
-    std::size_t fullscreenWindowCount = 0;
-    hyprcapture::FilenameMetadata singleFullscreenWindow;
-    bool fullscreenMetadataComplete = true;
-    const QRect fullscreenGeometry =
-        m_mode == hyprcapture::CaptureMode::Fullscreen ? localToDesktopLogicalRect(fullscreenCaptureRect()) : QRect{};
-    if (m_mode == hyprcapture::CaptureMode::Fullscreen) {
-        bool matchedMonitor = false;
-        for (const auto& monitor : m_monitorArtifacts) {
-            if (!monitor.logicalGeometry.intersects(fullscreenGeometry))
-                continue;
-            matchedMonitor = true;
-            if (!monitor.workspaceWindowCount) {
-                fullscreenMetadataComplete = false;
-                break;
-            }
-            fullscreenWindowCount += static_cast<std::size_t>(*monitor.workspaceWindowCount);
-            if (*monitor.workspaceWindowCount == 1) {
-                singleFullscreenWindow = {
-                    .windowClass = monitor.singleWorkspaceWindowClass.toStdString(),
-                    .windowTitle = monitor.singleWorkspaceWindowTitle.toStdString(),
-                };
-            }
-        }
-        fullscreenMetadataComplete = fullscreenMetadataComplete && matchedMonitor;
-    }
-
-    if (!fullscreenMetadataComplete) {
-        fullscreenWindowCount = 0;
-        singleFullscreenWindow = {};
-    }
-
-    return hyprcapture::resolveFilenameMetadata(m_defaults.dynamicWindowMetadata,
-                                                m_mode,
-                                                metadataForWindow(selected),
-                                                metadataForWindow(filenameWindow()),
-                                                fullscreenWindowCount,
-                                                singleFullscreenWindow);
-}
-
-bool CaptureOverlay::hydrateWindowArtifact(WindowArtifact& window) {
-    ScopedUiTiming timing("overlay.render.hydrate");
-    const bool keepImage = !window.image.isNull();
-    const bool needsBackground = currentWindowBackground() == hyprcapture::WindowBackground::Real && window.realBackground.isNull();
-    if (keepImage && (!needsBackground || window.realBackgroundAttempted))
-        return true;
-    if (needsBackground)
-        window.realBackgroundAttempted = true;
-    if (window.address.isEmpty() || !window.visibleGeometry.isValid())
-        return false;
-
-    hyprcapture::RecordingRequest request;
-    request.id = hyprcapture::makeSessionId();
-    request.defaults = m_defaults;
-    request.defaults.mode = hyprcapture::CaptureMode::Window;
-    request.defaults.fullscreenScope = currentFullscreenScope();
-    request.defaults.windowBackground = currentWindowBackground();
-    request.defaults.windowBorder = currentWindowBorder();
-    request.defaults.windowShadow = currentWindowShadow();
-    request.mode = hyprcapture::CaptureMode::Window;
-    request.windowAddress = window.address.toStdString();
-
-    const QRect globalRect = windowFrameGeometry(window);
-    if (!globalRect.isValid())
-        return false;
-    request.targetGeometry = {.x = static_cast<double>(globalRect.x()),
-                              .y = static_cast<double>(globalRect.y()),
-                              .width = static_cast<double>(globalRect.width()),
-                              .height = static_cast<double>(globalRect.height())};
-
-    const QString requestPath = hyprcapture::ui::runtimeFile(QStringLiteral("window-capture-request"), QStringLiteral(".json"));
-    const std::string json = hyprcapture::encodeRecordingRequestJson(request);
-    if (!writePrivateTextFile(requestPath, QByteArray(json.data(), static_cast<qsizetype>(json.size()))))
-        return false;
-
-    const auto captured = [&] { ScopedUiTiming timing("overlay.render.hydrate_dispatch"); return dispatchWindowCapture(requestPath); }();
-    if (!captured.success) {
-        QFile::remove(requestPath);
-        return false;
-    }
-
-    QFile response(requestPath);
-    if (!hyprcapture::ui::isPrivateRuntimeFile(requestPath, kMaxSessionJsonBytes) || !response.open(QIODevice::ReadOnly)) {
-        QFile::remove(requestPath);
-        return false;
-    }
-    const QByteArray responseBytes = response.readAll();
-    response.close();
-    QFile::remove(requestPath);
-
-    const auto decoded =
-        hyprcapture::decodeSessionJson(std::string(responseBytes.constData(), static_cast<std::size_t>(responseBytes.size())));
-    if (!decoded)
-        return false;
-
-    QStringList artifactFiles;
-    qint64 remainingArtifactBytes = kMaxSessionArtifactBytes;
-    for (const auto& info : decoded->windows) {
-        if (qString(info.address) != window.address)
-            continue;
-
-        WindowArtifact capturedWindow;
-        capturedWindow.address = qString(info.address);
-        capturedWindow.title = qString(info.title);
-        capturedWindow.appClass = qString(info.appClass);
-        capturedWindow.zIndex = window.zIndex;
-        capturedWindow.focused = info.focused;
-        capturedWindow.fullscreen = info.fullscreen;
-        capturedWindow.visibleGeometry = protocolRect(info.visibleGeometry);
-        capturedWindow.fullGeometry = protocolRect(info.fullGeometry);
-        capturedWindow.stagePreview = window.stagePreview;
-        capturedWindow.selectionRounding = window.selectionRounding;
-        capturedWindow.selectionGeometry = window.selectionGeometry;
-        capturedWindow.selectionClipGeometry = window.selectionClipGeometry;
-        capturedWindow.rounding = info.rounding;
-        capturedWindow.roundingPower = info.roundingPower;
-        capturedWindow.borderSize = info.borderSize;
-
-        const QString artifactPath = qString(info.artifactPath);
-        const QString realBackgroundPath = qString(info.realBackgroundPath);
-        ScopedUiTiming loadTiming("overlay.render.hydrate_load");
-        capturedWindow.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
-        capturedWindow.realBackground =
-            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes);
-        artifactFiles.push_back(artifactPath);
-        artifactFiles.push_back(realBackgroundPath);
-        cleanupArtifactFiles(artifactFiles);
-
-        if (capturedWindow.image.isNull() || !capturedWindow.fullGeometry.isValid())
-            return false;
-
-        if (keepImage) {
-            // Changing the background must not replace the frozen foreground or
-            // the geometry used by existing annotations / scrolling results.
-            window.realBackground = capturedWindow.realBackground.scaled(window.image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        } else {
-            capturedWindow.realBackgroundAttempted = needsBackground;
-            window = std::move(capturedWindow);
-        }
-        return true;
-    }
-
-    cleanupArtifactFiles(artifactFiles);
-    return false;
-}
-
-bool CaptureOverlay::windowCaptureAvailable() const {
-    return !m_windowArtifacts.empty();
-}
-
-bool CaptureOverlay::windowWheelSelectionEnabled() const {
-    if (!m_defaults.windowWheelScroll)
-        return false;
-    if (pendingConfirmActive())
-        return m_mode == hyprcapture::CaptureMode::Window;
-    return m_mode == hyprcapture::CaptureMode::Window ||
-        (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen);
-}
-
-std::vector<int> CaptureOverlay::currentMonitorWindowCandidates() const {
-    std::vector<hyprcapture::ui::WindowSelectionCandidate> windows;
-    windows.reserve(m_windowArtifacts.size());
-    for (std::size_t i = 0; i < m_windowArtifacts.size(); ++i) {
-        const auto& window = m_windowArtifacts[i];
-        windows.push_back({
-            .index = static_cast<int>(i),
-            .geometry = windowSelectionGeometry(window),
-            .zIndex = window.zIndex,
-        });
-    }
-    const std::optional<QPoint> cursor = m_defaults.windowWheelScope == hyprcapture::WindowWheelScope::UnderCursor ?
-        std::optional<QPoint>{cursorLogicalPosition()} : std::nullopt;
-    return hyprcapture::ui::orderedWindowSelectionCandidates(windows, m_overlayLogicalGeometry, cursor);
-}
-
-int CaptureOverlay::windowCycleTargetIndex() const {
-    if (!m_windowCycleActive || m_windowCyclePosition < 0 ||
-        m_windowCyclePosition >= static_cast<int>(m_windowCycleCandidates.size()))
-        return -1;
-    const int index = m_windowCycleCandidates[static_cast<std::size_t>(m_windowCyclePosition)];
-    return index >= 0 && index < static_cast<int>(m_windowArtifacts.size()) ? index : -1;
-}
-
-void CaptureOverlay::resetWindowCycle(bool clearSelectedWindow) {
-    if (clearSelectedWindow)
-        m_selectedWindowIndex = -1;
-    m_windowCycleActive = false;
-    m_windowCyclePosition = -1;
-    m_windowCycleCandidates.clear();
-    m_windowWheelStepState = {};
-}
-
-QString CaptureOverlay::windowCycleStatusText() const {
-    const int index = windowCycleTargetIndex();
-    if (!m_status || index < 0 || m_windowCycleCandidates.size() < 2)
-        return {};
-
-    const auto& window = m_windowArtifacts[static_cast<std::size_t>(index)];
-    QString title = window.title.trimmed();
-    if (title.isEmpty())
-        title = window.appClass.trimmed();
-    if (title.isEmpty())
-        title = QStringLiteral("unknown");
-
-    const QString prefix = QStringLiteral("%1/%2 · ").arg(m_windowCyclePosition + 1).arg(m_windowCycleCandidates.size());
-    const int availableWidth = std::clamp(width() / 3, 120, 320);
-    const int titleWidth = std::max(60, availableWidth - m_status->fontMetrics().horizontalAdvance(prefix));
-    return prefix + m_status->fontMetrics().elidedText(title, Qt::ElideRight, titleWidth);
+    return hyprcapture::resolveFilenameMetadata(m_mode);
 }
 
 void CaptureOverlay::updateStatus() {
@@ -3032,16 +1774,6 @@ void CaptureOverlay::updateStatus() {
         m_status->setText(m_status->fontMetrics().elidedText(translated, Qt::ElideRight, std::max(100, width() / 3)));
         m_status->adjustSize();
     };
-    const auto setMissingWindowCaptureStatus = [&] {
-        if (!m_sessionDecoded)
-            setStatusText("open via hyprcapture dispatcher");
-        else if (m_sessionMonitorCount == 0 && m_sessionWindowCount == 0)
-            setStatusText("plugin reload needed");
-        else if (m_sessionWindowCount > 0)
-            setStatusText("window artifact failed");
-        else
-            setStatusText("no visible windows");
-    };
 
     if (!m_recordError.isEmpty()) {
         setStatusText(m_recordError);
@@ -3049,47 +1781,13 @@ void CaptureOverlay::updateStatus() {
         return;
     }
 
-    if (pendingConfirmActive()) {
-        if (m_mode == hyprcapture::CaptureMode::Window && !windowCaptureAvailable()) {
-            setMissingWindowCaptureStatus();
-        } else if (m_mode == hyprcapture::CaptureMode::Window && !selectedWindow()) {
-            setStatusText("choose window");
-        } else if (m_mode == hyprcapture::CaptureMode::Region && !regionSelectionValid(normalizedSelection())) {
-            setStatusText("choose area");
-        } else if (const QString cycleStatus = windowCycleStatusText(); !cycleStatus.isEmpty()) {
-            setStatusText(cycleStatus);
-        } else {
-            setStatusText(QString{});
-        }
-        updateConfirmButtonVisibility();
-        relayoutToolbar();
-        return;
-    }
-
     updateConfirmButtonVisibility();
 
-    if (const QString cycleStatus = windowCycleStatusText(); !cycleStatus.isEmpty()) {
-        setStatusText(cycleStatus);
-        relayoutToolbar();
-        return;
-    }
-
-    if (m_mode != hyprcapture::CaptureMode::Window) {
-        setStatusText(QString{});
-        relayoutToolbar();
-        return;
-    }
-
-    if (!windowCaptureAvailable()) {
-        setMissingWindowCaptureStatus();
-        relayoutToolbar();
-        return;
-    }
-
-    if (selectedWindow() || hoveredWindow())
-        setStatusText(QString{});
+    if (pendingConfirmActive() && m_mode == hyprcapture::CaptureMode::Region &&
+        !regionSelectionValid(normalizedSelection()))
+        setStatusText("choose area");
     else
-        setStatusText("choose window");
+        setStatusText(QString{});
     relayoutToolbar();
 }
 
@@ -3213,79 +1911,6 @@ QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, std::span<
     return image;
 }
 
-std::function<QImage()> CaptureOverlay::windowResultRenderer(const WindowArtifact& window) const {
-    // Capture only implicitly shared pixels and values. Workers never access widgets,
-    // style hints, IPC, mutable selection, or Wayland objects.
-    return [window, bg = currentWindowBackground(), border = currentWindowBorder(), shadow = currentWindowShadow(),
-            desktopImage = m_desktopImage, desktopGeometry = m_desktopGeometry,
-            monitors = m_monitorArtifacts, includeCursor = m_defaults.includeCursor, systemColor = followSystemColor()] -> QImage {
-        ScopedUiTiming timing(QStringLiteral("overlay.render_result_snapshot"));
-        const auto* windowArtifact = &window;
-        QRect artifactSource = windowArtifact->image.rect();
-        const bool cropDecorations = window.fullscreen || border == hyprcapture::DecorationPolicy::Remove || shadow == hyprcapture::DecorationPolicy::Remove;
-        if (cropDecorations && windowArtifact->visibleGeometry.isValid() && windowArtifact->fullGeometry.contains(windowArtifact->visibleGeometry)) {
-            const double scaleX = static_cast<double>(windowArtifact->image.width()) / std::max(1, windowArtifact->fullGeometry.width());
-            const double scaleY = static_cast<double>(windowArtifact->image.height()) / std::max(1, windowArtifact->fullGeometry.height());
-            artifactSource = QRect(QPoint(static_cast<int>(std::floor((windowArtifact->visibleGeometry.x() - windowArtifact->fullGeometry.x()) * scaleX)),
-                                          static_cast<int>(std::floor((windowArtifact->visibleGeometry.y() - windowArtifact->fullGeometry.y()) * scaleY))),
-                                   QSize(std::max(1, static_cast<int>(std::ceil(windowArtifact->visibleGeometry.width() * scaleX))),
-                                         std::max(1, static_cast<int>(std::ceil(windowArtifact->visibleGeometry.height() * scaleY)))))
-                                 .intersected(windowArtifact->image.rect());
-        }
-
-        QImage repairedArtifact;
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_prepare"));
-          repairedArtifact = windowArtifact->image; }
-        // Fully transparent rows of a transparent client look like a missing
-        // tail. An independent real background already fills them; patching
-        // from the monitor snapshot would cover it (issue #34).
-        const bool independentBackground = bg == hyprcapture::WindowBackground::Real && !windowArtifact->realBackground.isNull();
-        if (!independentBackground)
-            repairMissingWindowTail(repairedArtifact, windowArtifact->fullGeometry, windowArtifact->visibleGeometry, desktopImage, desktopGeometry);
-
-        ScopedUiTiming compositionTiming(QStringLiteral("overlay.render.compose"));
-        QImage image = boundedImage(artifactSource.size().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
-        if (image.isNull())
-            return {};
-        image.fill(Qt::transparent);
-        image.setColorSpace(QColorSpace::SRgb);
-
-        QPainter painter(&image);
-        QImage background = boundedImage(image.size(), QImage::Format_RGBA8888);
-        if (background.isNull())
-            return {};
-        background.fill(Qt::transparent);
-        const QRect logicalSource = artifactRectToLogicalRect(artifactSource, repairedArtifact.size(), windowArtifact->fullGeometry);
-        bool         paintedBackground = false;
-        if (bg == hyprcapture::WindowBackground::Real && !windowArtifact->realBackground.isNull() && logicalSource.isValid()) {
-            const QRect backgroundSource = projectedImageRect(logicalSource, windowArtifact->fullGeometry, windowArtifact->realBackground.size());
-            if (backgroundSource.isValid()) {
-                QPainter backgroundPainter(&background);
-                backgroundPainter.drawImage(background.rect(), windowArtifact->realBackground, backgroundSource);
-                paintedBackground = true;
-            }
-        }
-        if (!paintedBackground && paintWindowBackground(background, bg, systemColor)) {
-            paintedBackground = true;
-        }
-        if (paintedBackground) {
-            { ScopedUiTiming timing(QStringLiteral("overlay.render.background_clip"));
-            clipWindowBackgroundToFrame(background,
-                                        logicalSource,
-                                        windowArtifact->visibleGeometry,
-                                        windowArtifact->fullscreen ? 0.0 : windowArtifact->rounding,
-                                        windowArtifact->roundingPower); }
-            painter.drawImage(QPoint(0, 0), background);
-        }
-
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_compose"));
-          painter.drawImage(image.rect(), repairedArtifact, artifactSource); }
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.cursor"));
-            paintCursorSnapshot(painter, image.rect(), logicalSource, monitors, includeCursor); }
-        return image;
-    };
-}
-
 QImage CaptureOverlay::renderFallbackMonitor(const QScreen* screen) const {
     if (!screen) return {};
     const auto geometry = screen->geometry();
@@ -3300,21 +1925,6 @@ QImage CaptureOverlay::renderFallbackMonitor(const QScreen* screen) const {
 
 QImage CaptureOverlay::renderResultImage() {
     ScopedUiTiming timing(QStringLiteral("overlay.render_result"));
-    const auto bg = currentWindowBackground();
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        auto* windowArtifact = selectedWindow() ? selectedWindow() : hoveredWindow();
-        if (!windowArtifact)
-            return {};
-        if (!hydrateWindowArtifact(*windowArtifact) && windowArtifact->image.isNull()) {
-            if (hasOverviewSelectionGeometry(*windowArtifact))
-                return {};
-            return renderDesktopRectAtDisplayResolution(windowFrameGeometry(*windowArtifact));
-        }
-
-        ensureDesktopImage();
-        return windowResultRenderer(*windowArtifact)();
-    }
-
     const QRect cap = captureRectForMode();
     if (!cap.isValid())
         return {};
@@ -3339,23 +1949,10 @@ QImage CaptureOverlay::renderResultImage() {
     image.fill(Qt::transparent);
 
     QPainter painter(&image);
-
-    if (m_mode != hyprcapture::CaptureMode::Window && !m_desktopImage.isNull() && desktopSource.isValid()) {
+    if (!m_desktopImage.isNull() && desktopSource.isValid())
         painter.drawImage(image.rect(), m_desktopImage, desktopSource);
-    } else if (m_mode == hyprcapture::CaptureMode::Window && bg == hyprcapture::WindowBackground::Real && !m_desktopImage.isNull()) {
-        painter.drawImage(image.rect(), m_desktopImage, desktopSource);
-    } else if (m_mode == hyprcapture::CaptureMode::Window && bg != hyprcapture::WindowBackground::Transparent) {
-        if (bg == hyprcapture::WindowBackground::White)
-            painter.fillRect(image.rect(), Qt::white);
-        else if (bg == hyprcapture::WindowBackground::Black)
-            painter.fillRect(image.rect(), Qt::black);
-        else if (bg == hyprcapture::WindowBackground::FollowSystem)
-            painter.fillRect(image.rect(), followSystemColor());
-        else
-            painter.fillRect(image.rect(), QColor(30, 34, 38));
-    } else {
+    else
         painter.fillRect(image.rect(), QColor(30, 34, 38));
-    }
 
     return image;
 }
@@ -3367,9 +1964,6 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
         return;
     if (perMonitorScreenshot())
         m_perMonitorGeometry = localToDesktopLogicalRect(fullscreenCaptureRect());
-    // Once a window is chosen, toolbar pointer movement must not retarget it.
-    if (m_mode == hyprcapture::CaptureMode::Window && !selectedWindow())
-        m_selectedWindowIndex = hoveredWindowIndex();
     auto image = capturedImage.isNull() ? renderResultImage() : capturedImage;
     if (image.isNull()) {
         m_perMonitorGeometry = {};
@@ -3378,21 +1972,8 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
         return;
     }
     hyprcapture::ui::applyWatermark(image, m_defaults);
-    hideOptionPopups();
     m_editImageRect = captureRectForMode();
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        if (const auto* window = selectedWindow()) {
-            const bool crop = window->fullscreen || currentWindowBorder() == hyprcapture::DecorationPolicy::Remove ||
-                currentWindowShadow() == hyprcapture::DecorationPolicy::Remove;
-            m_editImageRect = globalToLocalRect(crop && window->fullGeometry.contains(window->visibleGeometry)
-                                                   ? window->visibleGeometry : window->fullGeometry);
-        }
-    }
-    // Stage previews open centered at a usable scale; their source geometry
-    // belongs to another workspace, not the sidebar thumbnail. Desktop windows
-    // retain their original position, including those crossing output edges.
-    const bool stageWindow = m_mode == hyprcapture::CaptureMode::Window && selectedWindow() && selectedWindow()->stagePreview;
-    if (stageWindow || (m_mode != hyprcapture::CaptureMode::Window && !rect().contains(m_editImageRect)))
+    if (!rect().contains(m_editImageRect))
         m_editImageRect = {};
     if (!m_editor) {
         m_editor = new AnnotationEditor(this);
@@ -3484,7 +2065,6 @@ void CaptureOverlay::leaveInPlaceEdit() {
     m_toolbar->show();
     m_editor->hide();
     m_editedOutput = {};
-    m_fullscreenClientSelected = false;
     m_dragStart = {};
     m_dragEnd = {};
     clearPendingConfirm();
@@ -3641,12 +2221,6 @@ void CaptureOverlay::finishCapture() {
     m_finishing = true;
 
     emit finishingStarted();
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        traceTiming(QStringLiteral("fade_start"));
-        fadeOutThen([this] { renderAndSaveCapture(); });
-        return;
-    }
-
     renderAndSaveCapture();
 }
 

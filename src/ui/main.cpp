@@ -234,9 +234,6 @@ int main(int argc, char** argv) {
         {{"m", "mode"}, "Capture mode.", "mode", "region"},
         {"fullscreen-scope", "Fullscreen scope.", "scope", "all"},
         {"overlay-scope", "Overlay monitor scope.", "scope", "fix"},
-        {"window-background", "Window background.", "background", "follow-system"},
-        {"window-border", "Window border policy.", "policy", "keep"},
-        {"window-shadow", "Window shadow policy.", "policy", "keep"},
         {"save", "Save output.", "0|1", "1"},
         {"clipboard", "Copy output.", "0|1", "1"},
         {"thumbnail", "Show thumbnail.", "0|1", "1"},
@@ -251,11 +248,6 @@ int main(int argc, char** argv) {
         {"pin-geometry", "Initial desktop logical rectangle for a desktop pin.", "x,y,width,height"},
         {"pin-consume-source", "Consume a validated private runtime image after loading a pin."},
         {"pin-ready-socket", "Private socket for acknowledging a desktop pin launch.", "path"},
-        {{"fushion-mode", "fusion-mode"}, "Enable fushion toolbar behavior.", "0|1", "0"},
-        {"capture-fullscreen-clients-as-monitor", "Capture fullscreen clients as their monitor in window/fusion mode.", "0|1", "0"},
-        {"dynamic-window-metadata", "Use capture-aware window metadata in screenshot filename templates.", "0|1", "1"},
-        {"window-wheel-scroll", "Enable wheel-based window selection.", "0|1", "1"},
-        {"window-wheel-scope", "Window wheel selection scope: workspace or under-cursor.", "scope", "workspace"},
         {"fullscreen-preview-rounding", "Fullscreen preview rounding: auto, 0, or logical pixels.", "rounding", "auto"},
         {"save-dir", "Save directory.", "path", "$XDG_PICTURES_DIR/Screenshots"},
         {"filename-template", "Filename strftime template with {window_class}/{window_title}.", "template", "Screenshot-%Y-%m-%d-%H%M%S.png"},
@@ -409,9 +401,6 @@ int main(int argc, char** argv) {
     defaults.mode = hyprcapture::parseCaptureMode(parser.value("mode").toStdString(), defaults.mode);
     defaults.fullscreenScope = hyprcapture::parseFullscreenScope(parser.value("fullscreen-scope").toStdString(), defaults.fullscreenScope);
     defaults.overlayScope = hyprcapture::parseOverlayScope(parser.value("overlay-scope").toStdString(), defaults.overlayScope);
-    defaults.windowBackground = hyprcapture::parseWindowBackground(parser.value("window-background").toStdString(), defaults.windowBackground);
-    defaults.windowBorder = hyprcapture::parseDecorationPolicy(parser.value("window-border").toStdString(), defaults.windowBorder);
-    defaults.windowShadow = hyprcapture::parseDecorationPolicy(parser.value("window-shadow").toStdString(), defaults.windowShadow);
     defaults.save = flagValue(parser, "save", defaults.save);
     defaults.clipboard = flagValue(parser, "clipboard", defaults.clipboard);
     defaults.showThumbnail = flagValue(parser, "thumbnail", defaults.showThumbnail);
@@ -421,13 +410,6 @@ int main(int argc, char** argv) {
     defaults.confirmBeforeCapture = flagValue(parser, "confirm-before-capture", defaults.confirmBeforeCapture);
     defaults.inPlaceEditToolbar = flagValue(parser, "in-place-edit-toolbar", defaults.inPlaceEditToolbar);
     defaults.language = parser.value("language").toStdString();
-    defaults.fushionMode = flagValue(parser, "fushion-mode", defaults.fushionMode);
-    defaults.captureFullscreenClientsAsMonitor =
-        flagValue(parser, "capture-fullscreen-clients-as-monitor", defaults.captureFullscreenClientsAsMonitor);
-    defaults.dynamicWindowMetadata = flagValue(parser, "dynamic-window-metadata", defaults.dynamicWindowMetadata);
-    defaults.windowWheelScroll = flagValue(parser, "window-wheel-scroll", defaults.windowWheelScroll);
-    defaults.windowWheelScope =
-        hyprcapture::parseWindowWheelScope(parser.value("window-wheel-scope").toStdString(), defaults.windowWheelScope);
     defaults.fullscreenPreviewRounding = parser.value("fullscreen-preview-rounding").toStdString();
     defaults.saveDir = parser.value("save-dir").toStdString();
     defaults.filenameTemplate = parser.value("filename-template").toStdString();

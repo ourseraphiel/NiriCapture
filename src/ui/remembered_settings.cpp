@@ -25,7 +25,6 @@ void transfer(QSettings& settings, CaptureDefaults& defaults, bool reading) {
         target = parse(value(key, QString::fromStdString(toString(target))).toStdString(), target);
     };
     enumeration("fullscreenScope", defaults.fullscreenScope, parseFullscreenScope);
-    enumeration("windowBackground", defaults.windowBackground, parseWindowBackground);
 }
 }
 

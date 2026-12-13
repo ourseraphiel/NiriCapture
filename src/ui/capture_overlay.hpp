@@ -85,31 +85,7 @@ class CaptureOverlay final : public QMainWindow {
         QString name;
         int     transform = 0;
         bool    focused = false;
-        std::optional<int> workspaceWindowCount;
-        QString singleWorkspaceWindowClass;
-        QString singleWorkspaceWindowTitle;
         hyprcapture::ui::ScreenCornerRadii previewCornerRadii;
-    };
-
-    struct WindowArtifact {
-        QRect   fullGeometry;
-        QRect   visibleGeometry;
-        QRect   selectionGeometry;
-        std::optional<double> selectionRounding;
-        QRect   selectionClipGeometry;
-        bool    stagePreview = false;
-        double  rounding = 0.0;
-        double  roundingPower = 2.0;
-        double  borderSize = 0.0;
-        QImage  image;
-        QImage  realBackground;
-        bool    realBackgroundAttempted = false;
-        QString address;
-        QString title;
-        QString appClass;
-        int     zIndex = 0;
-        bool    focused = false;
-        bool    fullscreen = false;
     };
 
     friend class InPlaceEditorTest;
@@ -158,7 +134,6 @@ class CaptureOverlay final : public QMainWindow {
                                     const std::vector<MonitorArtifact>& monitors, bool includeCursor);
     static QImage renderDesktopSnapshot(const QRect& globalRect, std::span<const MonitorArtifact> monitors,
                                         bool includeCursor);
-    std::function<QImage()> windowResultRenderer(const WindowArtifact& window) const;
     bool m_firstEditorPaintPending = false;
     QRect normalizedSelection() const;
     QRect captureRectForMode() const;
@@ -182,31 +157,8 @@ class CaptureOverlay final : public QMainWindow {
     void refreshInitialCursorPosition();
     int monitorCount() const;
     bool hasMultipleMonitors() const;
-    void hideOptionPopups();
     hyprcapture::FullscreenScope currentFullscreenScope() const;
-    hyprcapture::WindowBackground currentWindowBackground() const;
-    hyprcapture::DecorationPolicy currentWindowBorder() const;
-    hyprcapture::DecorationPolicy currentWindowShadow() const;
-    QRect windowFrameGeometry(const WindowArtifact& window) const;
-    QRect windowSelectionGeometry(const WindowArtifact& window) const;
-    bool hasOverviewSelectionGeometry(const WindowArtifact& window) const;
-    bool selectedWindowUsesOverviewSelection() const;
-    double windowFrameRadius(const WindowArtifact& window, bool selection = true) const;
-    bool hydrateWindowArtifact(WindowArtifact& window);
-    bool windowWheelSelectionEnabled() const;
-    std::vector<int> currentMonitorWindowCandidates() const;
-    int windowCycleTargetIndex() const;
-    void resetWindowCycle(bool clearSelectedWindow = false);
-    QString windowCycleStatusText() const;
-    int rawHoveredWindowIndex() const;
-    int hoveredWindowIndex() const;
-    WindowArtifact* hoveredWindow();
-    const WindowArtifact* hoveredWindow() const;
-    WindowArtifact* selectedWindow();
-    const WindowArtifact* selectedWindow() const;
-    const WindowArtifact* filenameWindow() const;
     hyprcapture::FilenameMetadata resolvedFilenameMetadata() const;
-    bool windowCaptureAvailable() const;
     void updateStatus();
     void relayoutToolbar();
     void showThumbnail(const QString& previewPath, const QString& targetPath, const QString& restoreClipboardPath);
@@ -247,13 +199,10 @@ class CaptureOverlay final : public QMainWindow {
     QRect                     m_perMonitorGeometry;
     QPoint                    m_cursorLogicalPosition;
     bool                      m_hasCursorLogicalPosition = false;
-    bool                      m_fullscreenClientSelected = false;
 
     QWidget*     m_toolbar = nullptr;
     QGraphicsOpacityEffect* m_toolbarOpacity = nullptr;
     QPropertyAnimation* m_fadeAnimation = nullptr;
-    InlineSelect* m_fullscreenScope = nullptr;
-    InlineSelect* m_windowBackground = nullptr;
     void saveRememberedSettings();
     QPushButton*  m_confirmButton = nullptr;
     QLabel*      m_status = nullptr;
@@ -261,12 +210,5 @@ class CaptureOverlay final : public QMainWindow {
     QRect        m_desktopGeometry;
     QRect        m_overlayLogicalGeometry;
     int          m_sessionMonitorCount = 0;
-    int          m_sessionWindowCount = 0;
-    int          m_selectedWindowIndex = -1;
-    bool         m_windowCycleActive = false;
-    int          m_windowCyclePosition = -1;
-    std::vector<int> m_windowCycleCandidates;
-    hyprcapture::ui::WindowWheelStepState m_windowWheelStepState;
     std::vector<MonitorArtifact> m_monitorArtifacts;
-    std::vector<WindowArtifact>  m_windowArtifacts;
 };

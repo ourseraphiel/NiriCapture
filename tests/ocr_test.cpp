@@ -443,9 +443,9 @@ void configTests() {
         auto copy = json; copy["defaults"]["ocrTimeout"] = bad; check(!decodeSessionJson(copy.dump()), "protocol timeout validation");
     }
     json["defaults"]["ocrEngine"] = "bogus"; check(!decodeSessionJson(json.dump()), "protocol engine validation");
-    RecordingRequest recording; recording.id = "ocr-test"; recording.targetGeometry = {0,0,100,100}; recording.defaults.ocr = c;
-    auto decodedRecording = decodeRecordingRequestJson(encodeRecordingRequestJson(recording));
-    check(decodedRecording && decodedRecording->defaults.ocr.command == c.command, "recording defaults roundtrip");
+    CaptureSession ocrSession; ocrSession.id = "ocr-test"; ocrSession.defaults.ocr = c;
+    auto decodedRecording = decodeSessionJson(encodeSessionJson(ocrSession));
+    check(decodedRecording && decodedRecording->defaults.ocr.command == c.command, "session defaults roundtrip");
 }
 void adapters() {
     Temp t;

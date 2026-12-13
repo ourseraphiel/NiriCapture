@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
     require(installUiTranslations("zh-Hant-HK") == "zh_TW", "Traditional Chinese script alias");
     require(uiText("Save") == QString::fromUtf8("儲存"), "Traditional Chinese translation");
     require(QCoreApplication::translate("AnnotationEditor", "Save") == uiText("Save"), "QObject contexts share catalog");
-    require(uiText(QStringLiteral("follow-system")) == QString::fromUtf8("跟隨系統"), "option labels localize without changing option values");
+    require(uiText(QStringLiteral("choose area")) == QString::fromUtf8("選取區域"), "status labels localize in Traditional Chinese");
     require(installUiTranslations("en") == "en", "explicit language overrides environment");
     require(uiText("Save") == "Save", "switching to English removes translator");
     require(installUiTranslations("unrecognized_language") == "en", "unsupported language falls back to English");

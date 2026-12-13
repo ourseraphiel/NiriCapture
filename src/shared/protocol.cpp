@@ -18,7 +18,6 @@ using Json = nlohmann::ordered_json;
 
 constexpr std::size_t MAX_SESSION_JSON_BYTES = 8ULL * 1024ULL * 1024ULL;
 constexpr std::size_t MAX_SESSION_MONITORS = 64;
-constexpr std::size_t MAX_SESSION_WINDOWS = 512;
 constexpr std::size_t MAX_METADATA_STRING_BYTES = 4096;
 constexpr std::size_t MAX_PATH_BYTES = 4096;
 constexpr int         MAX_ARTIFACT_DIMENSION = 32768;
@@ -69,9 +68,6 @@ Json defaultsJson(const CaptureDefaults& defaults) {
         {"mode", toString(defaults.mode)},
         {"fullscreenScope", toString(defaults.fullscreenScope)},
         {"overlayScope", toString(defaults.overlayScope)},
-        {"windowBackground", toString(defaults.windowBackground)},
-        {"windowBorder", toString(defaults.windowBorder)},
-        {"windowShadow", toString(defaults.windowShadow)},
         {"save", defaults.save},
         {"clipboard", defaults.clipboard},
         {"showThumbnail", defaults.showThumbnail},
@@ -82,11 +78,6 @@ Json defaultsJson(const CaptureDefaults& defaults) {
         {"allowQuick", defaults.allowQuick},
         {"rememberSettings", defaults.rememberSettings},
         {"confirmBeforeCapture", defaults.confirmBeforeCapture},
-        {"fushionMode", defaults.fushionMode},
-        {"captureFullscreenClientsAsMonitor", defaults.captureFullscreenClientsAsMonitor},
-        {"dynamicWindowMetadata", defaults.dynamicWindowMetadata},
-        {"windowWheelScroll", defaults.windowWheelScroll},
-        {"windowWheelScope", toString(defaults.windowWheelScope)},
         {"fullscreenPreviewRounding", boundedString(defaults.fullscreenPreviewRounding, MAX_METADATA_STRING_BYTES)},
         {"saveDir", boundedString(defaults.saveDir, MAX_PATH_BYTES)},
         {"filenameTemplate", boundedString(defaults.filenameTemplate, MAX_METADATA_STRING_BYTES)},
@@ -217,27 +208,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
             return false;
         defaults.overlayScope = parseOverlayScope(value, defaults.overlayScope);
     }
-    if (stringValue(obj, "windowBackground", value, MAX_METADATA_STRING_BYTES, false))
-        defaults.windowBackground = parseWindowBackground(value, defaults.windowBackground);
-    else
-        return false;
-    if (stringValue(obj, "windowBorder", value, MAX_METADATA_STRING_BYTES, false))
-        defaults.windowBorder = parseDecorationPolicy(value, defaults.windowBorder);
-    else
-        return false;
-    if (stringValue(obj, "windowShadow", value, MAX_METADATA_STRING_BYTES, false))
-        defaults.windowShadow = parseDecorationPolicy(value, defaults.windowShadow);
-    else
-        return false;
-    if (obj.contains("dynamicWindowMetadata") && !boolValue(obj, "dynamicWindowMetadata", defaults.dynamicWindowMetadata, false))
-        return false;
-    if (obj.contains("windowWheelScroll") && !boolValue(obj, "windowWheelScroll", defaults.windowWheelScroll, false))
-        return false;
-    if (obj.contains("windowWheelScope")) {
-        if (!stringValue(obj, "windowWheelScope", value, MAX_METADATA_STRING_BYTES))
-            return false;
-        defaults.windowWheelScope = parseWindowWheelScope(value, defaults.windowWheelScope);
-    }
     if (obj.contains("screenshotNotification") && !boolValue(obj, "screenshotNotification", defaults.screenshotNotification, false))
         return false;
     if (obj.contains("notificationTitleTemplate") &&
@@ -263,8 +233,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
         stringValue(obj, "language", defaults.language, MAX_METADATA_STRING_BYTES, false) &&
         boolValue(obj, "allowQuick", defaults.allowQuick, false) && boolValue(obj, "confirmBeforeCapture", defaults.confirmBeforeCapture, false) &&
         boolValue(obj, "rememberSettings", defaults.rememberSettings, false) &&
-        boolValue(obj, "fushionMode", defaults.fushionMode, false) &&
-        boolValue(obj, "captureFullscreenClientsAsMonitor", defaults.captureFullscreenClientsAsMonitor, false) &&
         stringValue(obj, "fullscreenPreviewRounding", defaults.fullscreenPreviewRounding, MAX_METADATA_STRING_BYTES, false) &&
         stringValue(obj, "saveDir", defaults.saveDir, MAX_PATH_BYTES, false) &&
         stringValue(obj, "filenameTemplate", defaults.filenameTemplate, MAX_METADATA_STRING_BYTES, false) &&
@@ -309,66 +277,7 @@ bool monitorValue(const Json& obj, MonitorInfo& out) {
         return false;
     if (!monitor.cursorArtifactPath.empty() && (monitor.cursorArtifactWidth <= 0 || monitor.cursorArtifactHeight <= 0))
         return false;
-    if (obj.contains("workspaceWindowCount")) {
-        int count = 0;
-        if (!intValue(obj, "workspaceWindowCount", count, 0, MAX_SESSION_WINDOWS, false) ||
-            !stringValue(obj, "singleWorkspaceWindowClass", monitor.singleWorkspaceWindowClass, MAX_METADATA_STRING_BYTES, false) ||
-            !stringValue(obj, "singleWorkspaceWindowTitle", monitor.singleWorkspaceWindowTitle, MAX_METADATA_STRING_BYTES, false))
-            return false;
-        monitor.workspaceWindowCount = count;
-    }
     out = std::move(monitor);
-    return true;
-}
-
-bool windowValue(const Json& obj, WindowInfo& out) {
-    if (!obj.is_object())
-        return false;
-
-    WindowInfo window;
-    if (!stringValue(obj, "address", window.address, MAX_METADATA_STRING_BYTES) || !stringValue(obj, "title", window.title, MAX_METADATA_STRING_BYTES) ||
-        !stringValue(obj, "class", window.appClass, MAX_METADATA_STRING_BYTES) ||
-        !boolValue(obj, "focused", window.focused, false) || !boolValue(obj, "fullscreen", window.fullscreen, false) ||
-        !rectValue(obj, "visibleGeometry", window.visibleGeometry) ||
-        !rectValue(obj, "fullGeometry", window.fullGeometry) || !doubleValue(obj, "rounding", window.rounding, 0.0, MAX_LOGICAL_COORDINATE, false) ||
-        !doubleValue(obj, "roundingPower", window.roundingPower, 1.0, 10.0, false) ||
-        !doubleValue(obj, "borderSize", window.borderSize, 0.0, MAX_LOGICAL_COORDINATE, false) ||
-        !stringValue(obj, "artifactPath", window.artifactPath, MAX_PATH_BYTES, false) ||
-        !intValue(obj, "artifactWidth", window.artifactWidth, 0, MAX_ARTIFACT_DIMENSION, false) ||
-        !intValue(obj, "artifactHeight", window.artifactHeight, 0, MAX_ARTIFACT_DIMENSION, false) ||
-        !boolValue(obj, "artifactTopDown", window.artifactTopDown, false) ||
-        !stringValue(obj, "realBackgroundPath", window.realBackgroundPath, MAX_PATH_BYTES, false) ||
-        !intValue(obj, "realBackgroundWidth", window.realBackgroundWidth, 0, MAX_ARTIFACT_DIMENSION, false) ||
-        !intValue(obj, "realBackgroundHeight", window.realBackgroundHeight, 0, MAX_ARTIFACT_DIMENSION, false) ||
-        !boolValue(obj, "realBackgroundTopDown", window.realBackgroundTopDown, false) || !intValue(obj, "zIndex", window.zIndex, 0, MAX_SESSION_WINDOWS) ||
-        !boolValue(obj, "selectable", window.selectable, false) || !boolValue(obj, "stagePreview", window.stagePreview, false))
-        return false;
-
-    if (!window.artifactPath.empty() && (window.artifactWidth <= 0 || window.artifactHeight <= 0))
-        return false;
-    if (!window.realBackgroundPath.empty() && (window.realBackgroundWidth <= 0 || window.realBackgroundHeight <= 0))
-        return false;
-    if (obj.contains("selectionGeometry")) {
-        Rect selection;
-        if (!rectValue(obj, "selectionGeometry", selection))
-            return false;
-        window.selectionGeometry = selection;
-    }
-    if (obj.contains("selectionClipGeometry")) {
-        Rect clip;
-        if (!rectValue(obj, "selectionClipGeometry", clip))
-            return false;
-        window.selectionClipGeometry = clip;
-    }
-    if (obj.contains("selectionRounding")) {
-        double radius = 0;
-        if (!doubleValue(obj, "selectionRounding", radius, 0.0, 1000000.0, true))
-            return false;
-        window.selectionRounding = radius;
-    }
-    if (window.stagePreview && (!window.selectionGeometry || !window.selectionClipGeometry))
-        return false;
-    out = std::move(window);
     return true;
 }
 
@@ -416,49 +325,7 @@ std::string encodeSessionJson(const CaptureSession& session) {
             {"cursorArtifactHeight", boundedDimension(mon.cursorArtifactHeight)},
             {"cursorArtifactTopDown", mon.cursorArtifactTopDown},
         };
-        if (mon.workspaceWindowCount) {
-            monitorJson["workspaceWindowCount"] = std::clamp(*mon.workspaceWindowCount, 0, static_cast<int>(MAX_SESSION_WINDOWS));
-            monitorJson["singleWorkspaceWindowClass"] = boundedString(mon.singleWorkspaceWindowClass, MAX_METADATA_STRING_BYTES);
-            monitorJson["singleWorkspaceWindowTitle"] = boundedString(mon.singleWorkspaceWindowTitle, MAX_METADATA_STRING_BYTES);
-        }
         root["monitors"].push_back(std::move(monitorJson));
-    }
-
-    root["windows"] = Json::array();
-    for (const auto& win : session.windows) {
-        if (root["windows"].size() >= MAX_SESSION_WINDOWS)
-            break;
-        Json windowJson{
-            {"address", boundedString(win.address, MAX_METADATA_STRING_BYTES)},
-            {"title", boundedString(win.title, MAX_METADATA_STRING_BYTES)},
-            {"class", boundedString(win.appClass, MAX_METADATA_STRING_BYTES)},
-            {"focused", win.focused},
-            {"fullscreen", win.fullscreen},
-            {"visibleGeometry", rectJson(win.visibleGeometry)},
-            {"fullGeometry", rectJson(win.fullGeometry)},
-            {"rounding", boundedDouble(win.rounding, 0.0, MAX_LOGICAL_COORDINATE)},
-            {"roundingPower", boundedDouble(win.roundingPower, 1.0, 10.0, 2.0)},
-            {"borderSize", boundedDouble(win.borderSize, 0.0, MAX_LOGICAL_COORDINATE)},
-            {"artifactPath", boundedString(win.artifactPath, MAX_PATH_BYTES)},
-            {"artifactWidth", boundedDimension(win.artifactWidth)},
-            {"artifactHeight", boundedDimension(win.artifactHeight)},
-            {"artifactTopDown", win.artifactTopDown},
-            {"realBackgroundPath", boundedString(win.realBackgroundPath, MAX_PATH_BYTES)},
-            {"realBackgroundWidth", boundedDimension(win.realBackgroundWidth)},
-            {"realBackgroundHeight", boundedDimension(win.realBackgroundHeight)},
-            {"realBackgroundTopDown", win.realBackgroundTopDown},
-            {"zIndex", std::clamp(win.zIndex, 0, static_cast<int>(MAX_SESSION_WINDOWS))},
-            {"selectable", win.selectable},
-        };
-        if (win.stagePreview)
-            windowJson["stagePreview"] = true;
-        if (win.selectionRounding)
-            windowJson["selectionRounding"] = boundedDouble(*win.selectionRounding, 0.0, 1000000.0, 0.0);
-        if (win.selectionGeometry)
-            windowJson["selectionGeometry"] = rectJson(*win.selectionGeometry);
-        if (win.selectionClipGeometry)
-            windowJson["selectionClipGeometry"] = rectJson(*win.selectionClipGeometry);
-        root["windows"].push_back(std::move(windowJson));
     }
 
     return root.dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -496,9 +363,7 @@ std::optional<CaptureSession> decodeSessionJson(const std::string& json) {
         session.cursorPosition = cursorPosition;
 
     const auto monitors = root.find("monitors");
-    const auto windows = root.find("windows");
-    if (monitors == root.end() || windows == root.end() || !monitors->is_array() || !windows->is_array() ||
-        monitors->size() > MAX_SESSION_MONITORS || windows->size() > MAX_SESSION_WINDOWS)
+    if (monitors == root.end() || !monitors->is_array() || monitors->size() > MAX_SESSION_MONITORS)
         return std::nullopt;
 
     for (const auto& value : *monitors) {
@@ -508,47 +373,7 @@ std::optional<CaptureSession> decodeSessionJson(const std::string& json) {
         session.monitors.push_back(std::move(monitor));
     }
 
-    for (const auto& value : *windows) {
-        WindowInfo window;
-        if (!windowValue(value, window))
-            return std::nullopt;
-        session.windows.push_back(std::move(window));
-    }
-
     return session;
-}
-
-std::string encodeRecordingRequestJson(const RecordingRequest& request) {
-    Json root;
-    root["id"] = boundedString(request.id, MAX_METADATA_STRING_BYTES);
-    root["defaults"] = defaultsJson(request.defaults);
-    root["mode"] = toString(request.mode);
-    root["targetGeometry"] = rectJson(request.targetGeometry);
-    root["windowAddress"] = boundedString(request.windowAddress, MAX_METADATA_STRING_BYTES);
-    return root.dump(-1, ' ', false, Json::error_handler_t::replace);
-}
-
-std::optional<RecordingRequest> decodeRecordingRequestJson(const std::string& json) {
-    if (json.empty() || json.size() > MAX_SESSION_JSON_BYTES || json.front() != '{')
-        return std::nullopt;
-
-    const auto root = Json::parse(json, nullptr, false);
-    if (root.is_discarded() || !root.is_object())
-        return std::nullopt;
-
-    RecordingRequest request;
-    std::string      mode;
-    if (!stringValue(root, "id", request.id, MAX_METADATA_STRING_BYTES) || request.id.empty() ||
-        !root.contains("defaults") || !parseDefaults(root.value("defaults", Json{}), request.defaults) ||
-        !stringValue(root, "mode", mode, MAX_METADATA_STRING_BYTES) || !rectValue(root, "targetGeometry", request.targetGeometry) ||
-        !stringValue(root, "windowAddress", request.windowAddress, MAX_METADATA_STRING_BYTES, false))
-        return std::nullopt;
-
-    request.mode = parseCaptureMode(mode, request.defaults.mode);
-    request.defaults.mode = request.mode;
-    if (request.mode == CaptureMode::Window && request.windowAddress.empty())
-        return std::nullopt;
-    return request;
 }
 
 } // namespace hyprcapture

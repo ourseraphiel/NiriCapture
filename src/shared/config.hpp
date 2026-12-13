@@ -8,12 +8,9 @@
 
 namespace hyprcapture {
 
-enum class CaptureMode { Fullscreen, Region, Window };
+enum class CaptureMode { Fullscreen, Region };
 enum class FullscreenScope { All, Current, PerMonitor };
 enum class OverlayScope { Fix, Focus, All };
-enum class WindowBackground { White, Black, FollowSystem, Real, Transparent };
-enum class DecorationPolicy { Keep, Remove };
-enum class WindowWheelScope { Workspace, UnderCursor };
 enum class WatermarkPosition { UpLeft, UpMiddle, UpRight, LeftMiddle, Central, RightMiddle, DownLeft, DownMiddle, DownRight };
 
 struct OcrConfig {
@@ -37,9 +34,6 @@ struct CaptureDefaults {
     CaptureMode      mode = CaptureMode::Region;
     FullscreenScope  fullscreenScope = FullscreenScope::All;
     OverlayScope     overlayScope = OverlayScope::Fix;
-    WindowBackground windowBackground = WindowBackground::FollowSystem;
-    DecorationPolicy windowBorder = DecorationPolicy::Keep;
-    DecorationPolicy windowShadow = DecorationPolicy::Keep;
     bool             save = true;
     bool             clipboard = true;
     bool             showThumbnail = true;
@@ -49,11 +43,6 @@ struct CaptureDefaults {
     bool             rememberSettings = false;
     bool             allowQuick = false;
     bool             confirmBeforeCapture = false;
-    bool             fushionMode = true;
-    bool             captureFullscreenClientsAsMonitor = false;
-    bool             dynamicWindowMetadata = true;
-    bool             windowWheelScroll = true;
-    WindowWheelScope windowWheelScope = WindowWheelScope::Workspace;
     std::string      fullscreenPreviewRounding = "auto";
     std::string      language = "auto";
     std::string      saveDir = "$XDG_PICTURES_DIR/Screenshots";
@@ -86,27 +75,16 @@ struct FilenameMetadata {
 CaptureMode parseCaptureMode(std::string_view value, CaptureMode fallback = CaptureMode::Region);
 FullscreenScope parseFullscreenScope(std::string_view value, FullscreenScope fallback = FullscreenScope::All);
 OverlayScope parseOverlayScope(std::string_view value, OverlayScope fallback = OverlayScope::Fix);
-WindowBackground parseWindowBackground(std::string_view value, WindowBackground fallback = WindowBackground::FollowSystem);
-DecorationPolicy parseDecorationPolicy(std::string_view value, DecorationPolicy fallback = DecorationPolicy::Keep);
-WindowWheelScope parseWindowWheelScope(std::string_view value, WindowWheelScope fallback = WindowWheelScope::Workspace);
 WatermarkPosition parseWatermarkPosition(std::string_view value, WatermarkPosition fallback = WatermarkPosition::Central);
 
 std::string toString(CaptureMode value);
 std::string toString(FullscreenScope value);
 std::string toString(OverlayScope value);
-std::string toString(WindowBackground value);
-std::string toString(DecorationPolicy value);
-std::string toString(WindowWheelScope value);
 std::string toString(WatermarkPosition value);
 
 std::filesystem::path expandUserPath(std::string_view path);
 std::string sanitizeFilenameVariable(std::string_view value);
-FilenameMetadata resolveFilenameMetadata(bool dynamicWindowMetadata,
-                                         CaptureMode mode,
-                                         const FilenameMetadata& selectedWindow,
-                                         const FilenameMetadata& legacyWindow,
-                                         std::size_t fullscreenWindowCount,
-                                         const FilenameMetadata& singleFullscreenWindow);
+FilenameMetadata resolveFilenameMetadata(CaptureMode mode);
 std::string makeTimestampedFilename(std::string_view filenameTemplate,
                                     std::string_view windowClass = {},
                                     std::string_view windowTitle = {});

@@ -993,6 +993,10 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
         } else if (key == "screenshot_mode" || key == "show_hdr_control" || key == "screenshot_format" ||
                    key.starts_with("hdr_")) {
             warn(std::string(key) + " is not supported on niri; ignoring");
+        } else if (key == "window_background" || key == "window_border" || key == "window_shadow" ||
+                   key == "fushion_mode" || key == "fusion_mode" || key == "capture_fullscreen_clients_as_monitor" ||
+                   key == "dynamic_window_metadata" || key == "window_wheel_scroll" || key == "window_wheel_scope") {
+            warn(std::string(key) + " is not supported on niri; ignoring");
         } else if (key.starts_with("record_")) {
             warn(std::string(key) + " is not supported on niri; ignoring");
         } else {

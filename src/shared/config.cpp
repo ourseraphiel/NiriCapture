@@ -173,8 +173,6 @@ CaptureMode parseCaptureMode(std::string_view value, CaptureMode fallback) {
         return CaptureMode::Fullscreen;
     if (v == "region" || v == "selection")
         return CaptureMode::Region;
-    if (v == "window")
-        return CaptureMode::Window;
     return fallback;
 }
 
@@ -197,39 +195,6 @@ OverlayScope parseOverlayScope(std::string_view value, OverlayScope fallback) {
         return OverlayScope::Focus;
     if (v == "all" || v == "all-monitors")
         return OverlayScope::All;
-    return fallback;
-}
-
-WindowBackground parseWindowBackground(std::string_view value, WindowBackground fallback) {
-    const auto v = normalized(value);
-    if (v == "white")
-        return WindowBackground::White;
-    if (v == "black")
-        return WindowBackground::Black;
-    if (v == "follow-system" || v == "system")
-        return WindowBackground::FollowSystem;
-    if (v == "real" || v == "real-background")
-        return WindowBackground::Real;
-    if (v == "transparent" || v == "alpha")
-        return WindowBackground::Transparent;
-    return fallback;
-}
-
-DecorationPolicy parseDecorationPolicy(std::string_view value, DecorationPolicy fallback) {
-    const auto v = normalized(value);
-    if (v == "keep" || v == "preserve")
-        return DecorationPolicy::Keep;
-    if (v == "remove" || v == "strip")
-        return DecorationPolicy::Remove;
-    return fallback;
-}
-
-WindowWheelScope parseWindowWheelScope(std::string_view value, WindowWheelScope fallback) {
-    const auto v = normalized(value);
-    if (v == "workspace")
-        return WindowWheelScope::Workspace;
-    if (v == "under-cursor" || v == "cursor")
-        return WindowWheelScope::UnderCursor;
     return fallback;
 }
 
@@ -260,7 +225,6 @@ std::string toString(CaptureMode value) {
     switch (value) {
         case CaptureMode::Fullscreen: return "fullscreen";
         case CaptureMode::Region: return "region";
-        case CaptureMode::Window: return "window";
     }
     return "region";
 }
@@ -281,33 +245,6 @@ std::string toString(OverlayScope value) {
         case OverlayScope::All: return "all";
     }
     return "fix";
-}
-
-std::string toString(WindowBackground value) {
-    switch (value) {
-        case WindowBackground::White: return "white";
-        case WindowBackground::Black: return "black";
-        case WindowBackground::FollowSystem: return "follow-system";
-        case WindowBackground::Real: return "real";
-        case WindowBackground::Transparent: return "transparent";
-    }
-    return "follow-system";
-}
-
-std::string toString(DecorationPolicy value) {
-    switch (value) {
-        case DecorationPolicy::Keep: return "keep";
-        case DecorationPolicy::Remove: return "remove";
-    }
-    return "keep";
-}
-
-std::string toString(WindowWheelScope value) {
-    switch (value) {
-        case WindowWheelScope::Workspace: return "workspace";
-        case WindowWheelScope::UnderCursor: return "under-cursor";
-    }
-    return "workspace";
 }
 
 std::string toString(WatermarkPosition value) {
@@ -386,23 +323,11 @@ std::string sanitizeFilenameVariable(std::string_view value) {
     return out.empty() ? "unknown" : out;
 }
 
-FilenameMetadata resolveFilenameMetadata(bool dynamicWindowMetadata,
-                                         CaptureMode mode,
-                                         const FilenameMetadata& selectedWindow,
-                                         const FilenameMetadata& legacyWindow,
-                                         std::size_t fullscreenWindowCount,
-                                         const FilenameMetadata& singleFullscreenWindow) {
-    if (!dynamicWindowMetadata)
-        return legacyWindow;
-
+FilenameMetadata resolveFilenameMetadata(CaptureMode mode) {
     switch (mode) {
         case CaptureMode::Region:
             return {.windowClass = "region", .windowTitle = "region"};
-        case CaptureMode::Window:
-            return selectedWindow;
         case CaptureMode::Fullscreen:
-            if (fullscreenWindowCount == 1)
-                return singleFullscreenWindow;
             return {.windowClass = "fullscreen", .windowTitle = "fullscreen"};
     }
     return {};

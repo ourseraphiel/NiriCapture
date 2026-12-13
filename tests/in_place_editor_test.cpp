@@ -128,38 +128,10 @@ QString sessionJson(const hyprcapture::CaptureDefaults& defaults, bool includeWi
     monitor.artifactWidth = desktop.width();
     monitor.artifactHeight = desktop.height();
     session.monitors.push_back(monitor);
+    Q_UNUSED(includeWindow);
+    Q_UNUSED(stagePreview);
+    Q_UNUSED(fullscreen);
 
-    if (includeWindow) {
-        QImage window(windowGeometry.size() * 2, QImage::Format_RGBA8888);
-        window.fill(Qt::transparent);
-        {
-            QPainter painter(&window);
-            painter.scale(static_cast<double>(window.width()) / kWindowPixels.width(), static_cast<double>(window.height()) / kWindowPixels.height());
-            painter.fillRect(QRect(40, 30, 320, 180), QColor(30, 110, 80, 128));
-            painter.fillRect(kOpaquePatch, QColor(34, 149, 98));
-        }
-        const QString windowPath = writeArtifact(window);
-        if (windowPath.isEmpty())
-            return {};
-        hyprcapture::WindowInfo info;
-        info.address = "0xtest";
-        info.appClass = "test-app";
-        info.title = "Native resolution test";
-        info.focused = true;
-        info.fullscreen = fullscreen;
-        if (stagePreview.isValid()) {
-            info.stagePreview = true;
-            info.selectionGeometry = hyprcapture::Rect{double(stagePreview.x()), double(stagePreview.y()), double(stagePreview.width()), double(stagePreview.height())};
-            info.selectionClipGeometry = *info.selectionGeometry;
-        }
-        info.fullGeometry = {static_cast<double>(windowGeometry.x()), static_cast<double>(windowGeometry.y()),
-                             static_cast<double>(windowGeometry.width()), static_cast<double>(windowGeometry.height())};
-        info.visibleGeometry = info.fullGeometry;
-        info.artifactPath = windowPath.toStdString();
-        info.artifactWidth = window.width();
-        info.artifactHeight = window.height();
-        session.windows.push_back(info);
-    }
     return QString::fromStdString(hyprcapture::encodeSessionJson(session));
 }
 
@@ -168,21 +140,6 @@ QPushButton* modeButton(CaptureOverlay& overlay, const QString& mode) {
         if (button->property("captureMode").toString() == mode)
             return button;
     return nullptr;
-}
-
-bool chooseBackground(CaptureOverlay& overlay, const QString& value) {
-    auto* select = overlay.findChild<QWidget*>(QStringLiteral("windowBackground"));
-    auto* trigger = select ? select->findChild<QPushButton*>() : nullptr;
-    if (!trigger || !trigger->isVisible())
-        return false;
-    QTest::mouseClick(trigger, Qt::LeftButton);
-    for (auto* button : overlay.findChildren<QPushButton*>()) {
-        if (button->isVisible() && button->property("value").toString() == value) {
-            QTest::mouseClick(button, Qt::LeftButton);
-            return true;
-        }
-    }
-    return false;
 }
 
 void selectRegion(CaptureOverlay& overlay, const QPoint& start, const QPoint& end) {
@@ -404,7 +361,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.ocr=fakeOcr(kOcrJson,{},"json","capture"); defaults.saveDir=output.path().toStdString();
         defaults.save=true; defaults.clipboard=true; defaults.showThumbnail=true;
         defaults.rememberSettings=false;
-        CaptureOverlay overlay(defaults,false,sessionJson(defaults));
+        CaptureOverlay overlay(defaults,false,sessionJson(defaults, false));
         overlay.show(); overlay.beginInPlaceEdit();
         auto* editor=overlay.m_editor; QVERIFY(editor);
         auto* layer=editor->findChild<hyprcapture::ui::LiveTextLayer*>();
@@ -616,92 +573,6 @@ class InPlaceEditorTest final : public QObject {
         QVERIFY(!QFile::exists(snapshot));
     }
 
-    void fullscreenWindowUsesContentBounds_data() {
-        QTest::addColumn<QString>("state");
-        QTest::addColumn<QString>("background");
-        for (const auto& state : {"normal", "maximized", "fullscreen"})
-            for (const auto& background : {"white", "black", "transparent", "real", "follow-system"})
-                QTest::newRow(qPrintable(QString("%1-%2").arg(state).arg(background)))
-                    << QString(state) << QString(background);
-    }
-
-    void fullscreenWindowUsesContentBounds() {
-        QFETCH(QString, state);
-        QFETCH(QString, background);
-        const bool fullscreen = state == "fullscreen";
-        const QSize contentSize = fullscreen ? QSize(400, 300) : state == "maximized" ? QSize(240, 160) : QSize(160, 100);
-        const QRect content(QPoint(120, 120), contentSize);
-        const QRect decorated = content.adjusted(-20, -20, 20, 20);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBorder = hyprcapture::DecorationPolicy::Keep;
-        defaults.windowShadow = hyprcapture::DecorationPolicy::Keep;
-        defaults.windowBackground = hyprcapture::parseWindowBackground(background.toStdString());
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults).toStdString());
-        QVERIFY(session);
-        auto& info = session->windows.front();
-        QFile::remove(QString::fromStdString(info.artifactPath));
-        info.fullscreen = fullscreen;
-        // Deliberately retain stale decorated metadata to exercise the UI's
-        // content-only fallback as well as native plugin snapshots.
-        info.fullGeometry = {double(decorated.x()), double(decorated.y()), double(decorated.width()), double(decorated.height())};
-        info.visibleGeometry = {double(content.x()), double(content.y()), double(content.width()), double(content.height())};
-        info.borderSize = 8;
-        info.rounding = 24;
-        QImage image(decorated.size() * 2, QImage::Format_RGBA8888);
-        image.fill(QColor(240, 20, 30, 128)); // external decoration/padding
-        {
-            QPainter painter(&image);
-            painter.fillRect(QRect(QPoint(40, 40), contentSize * 2), QColor(34, 149, 98));
-        }
-        info.artifactPath = writeArtifact(image).toStdString();
-        info.artifactWidth = image.width(); info.artifactHeight = image.height();
-        QVERIFY(!info.artifactPath.empty());
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        QVERIFY(!overlay.m_windowArtifacts.empty());
-        auto& window = overlay.m_windowArtifacts.front();
-        if (background == "real") {
-            window.realBackground = QImage(window.image.size(), QImage::Format_RGBA8888);
-            window.realBackground.fill(QColor(10, 20, 200));
-        }
-        const auto output = overlay.windowResultRenderer(window)();
-        QVERIFY(!output.isNull());
-        QCOMPARE(output.size(), (fullscreen ? content.size() : decorated.size()) * 2);
-        QCOMPARE(overlay.windowFrameGeometry(window), fullscreen ? content : content.adjusted(-8, -8, 8, 8));
-        if (fullscreen) {
-            QCOMPARE(overlay.windowFrameRadius(window, false), 0.0);
-            for (const auto& corner : {output.rect().topLeft(), output.rect().topRight(), output.rect().bottomLeft(), output.rect().bottomRight()}) {
-                QCOMPARE(output.pixelColor(corner).alpha(), 255);
-                QCOMPARE(output.pixelColor(corner), QColor(34, 149, 98));
-            }
-        } else {
-            QVERIFY(overlay.windowFrameRadius(window, false) > 0);
-            QCOMPARE(output.pixelColor(0, 0).alpha(), 128);
-        }
-    }
-
-    void windowHighlightKeepsCornersDimmed() {
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
-        QVERIFY(!overlay.m_windowArtifacts.empty());
-        auto& window = overlay.m_windowArtifacts.front();
-        window.rounding = 24;
-        overlay.m_overlayOpacity = 1.0;
-        overlay.m_toolbar->hide();
-        QVERIFY(overlay.hoveredWindow() == &window);
-
-        QImage pixels(overlay.size(), QImage::Format_ARGB32_Premultiplied);
-        pixels.fill(Qt::transparent);
-        overlay.render(&pixels);
-
-        const QRect frame = overlay.globalToLocalRect(window.visibleGeometry);
-        QCOMPARE(pixels.pixelColor(frame.center()), QColor(17, 29, 53));
-        const QColor dimmed = pixels.pixelColor(frame.topLeft() - QPoint(10, 10));
-        QVERIFY(dimmed.blue() < 53);
-        QCOMPARE(pixels.pixelColor(frame.topLeft() + QPoint(2, 2)), dimmed);
-    }
-
     void rawRowsRemainOwnedAfterArtifactCleanup_data() {
         QTest::addColumn<bool>("topDown");
         QTest::newRow("top-down") << true;
@@ -742,247 +613,6 @@ class InPlaceEditorTest final : public QObject {
         QCOMPARE(editor->resultImage().convertToFormat(QImage::Format_RGBA8888), expected.copy(QRect(400, 360, 300, 200)));
     }
 
-    void windowBackgroundRetainsNativeImageAndAnnotations() {
-        QTemporaryDir output;
-        QVERIFY(output.isValid());
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
-        defaults.inPlaceEditToolbar = true;
-        defaults.confirmBeforeCapture = true;
-        defaults.saveDir = output.path().toStdString();
-        defaults.screenshotNotification = false;
-        const QString json = sessionJson(defaults);
-        QVERIFY(!json.isEmpty());
-
-        CaptureOverlay overlay(defaults, false, json);
-        QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
-        QApplication::clipboard()->setText(QStringLiteral("clipboard-before-editor"));
-        overlay.show();
-        QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
-        auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
-        QVERIFY(editor);
-        QTRY_VERIFY(editor->isVisible());
-        QVERIFY(overlay.isVisible());
-        verifyEditorToolbarCluster(overlay, *editor);
-        auto* confirm = editor->findChild<QAbstractButton*>(QStringLiteral("annotationConfirm"));
-        auto* cancel = editor->findChild<QAbstractButton*>(QStringLiteral("annotationCancel"));
-        auto* previousCancel = overlay.findChild<QAbstractButton*>(QStringLiteral("captureCancel"));
-        QVERIFY(confirm && confirm->isVisible());
-        QVERIFY(cancel && cancel->isVisible());
-        auto* manualSave = editor->findChild<QAbstractButton*>(QStringLiteral("annotationSave"));
-        QVERIFY(manualSave && !manualSave->isVisible()); // Capture already saves.
-        QVERIFY(previousCancel && !previousCancel->isVisible());
-        for (const char* oldOutput : {"annotationCopy", "annotationPin"}) {
-            auto* button = editor->findChild<QAbstractButton*>(QString::fromLatin1(oldOutput));
-            QVERIFY(!button || !button->isVisible());
-        }
-        QCOMPARE(finishing.count(), 0);
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("clipboard-before-editor"));
-        QVERIFY(QDir(output.path()).entryList(QDir::Files).isEmpty());
-
-        const QImage transparent = editor->resultImage();
-        QCOMPARE(transparent.size(), kWindowPixels);
-        QCOMPARE(transparent.pixelColor(8, 8).alpha(), 0);
-        QCOMPARE(transparent.pixelColor(50, 40).alpha(), 128);
-        QCOMPARE(transparent.pixelColor(200, 100), QColor(34, 149, 98));
-
-        auto* canvas = editor->findChild<QWidget*>(QStringLiteral("annotationCanvas"));
-        auto* pen = editor->findChild<QToolButton*>(QStringLiteral("annotationTool5"));
-        QVERIFY(canvas);
-        QVERIFY(pen);
-        if (qEnvironmentVariable("HYPRCAPTURE_TEST_LANGUAGE") == QStringLiteral("zh_CN")) {
-            QCOMPARE(hyprcapture::ui::activeUiLanguage(), QStringLiteral("zh_CN"));
-            QCOMPARE(pen->accessibleName(), QStringLiteral("画笔"));
-            auto* windowMode = modeButton(overlay, QStringLiteral("window"));
-            QVERIFY(windowMode);
-            QCOMPARE(windowMode->accessibleName(), QStringLiteral("窗口"));
-        }
-        QTest::mouseClick(pen, Qt::LeftButton);
-        const QRect display = editor->canvasGeometry();
-        QVERIFY(display.isValid());
-        const auto canvasPoint = [&](const QPoint& imagePoint) {
-            const QPoint inEditor(display.x() + imagePoint.x() * display.width() / kWindowPixels.width(),
-                                  display.y() + imagePoint.y() * display.height() / kWindowPixels.height());
-            return canvas->mapFrom(editor, inEditor);
-        };
-        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, canvasPoint(QPoint(120, 90)));
-        QTest::mouseMove(canvas, canvasPoint(QPoint(260, 140)));
-        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, canvasPoint(QPoint(260, 140)));
-        const QImage annotated = editor->resultImage();
-        QVERIFY(annotated.copy(kOpaquePatch) != transparent.copy(kOpaquePatch));
-
-        QVERIFY(chooseBackground(overlay, QStringLiteral("white")));
-        const QImage white = editor->resultImage();
-        QCOMPARE(white.size(), kWindowPixels);
-        QCOMPARE(white.pixelColor(8, 8), QColor(Qt::white));
-        QCOMPARE(white.copy(kOpaquePatch), annotated.copy(kOpaquePatch));
-        QVERIFY(chooseBackground(overlay, QStringLiteral("transparent")));
-        QCOMPARE(editor->resultImage(), annotated);
-        editor->undo();
-        QCOMPARE(editor->resultImage(), transparent);
-        editor->redo();
-        QCOMPARE(editor->resultImage(), annotated);
-        auto* sameMode = modeButton(overlay, QStringLiteral("window"));
-        QVERIFY(sameMode);
-        QTest::mouseClick(sameMode, Qt::LeftButton);
-        QVERIFY(editor->isVisible());
-        QCOMPARE(editor->resultImage(), annotated);
-        const QString screenshot = qEnvironmentVariable("HYPRCAPTURE_TEST_SCREENSHOT");
-        if (!screenshot.isEmpty()) {
-            QTest::qWait(30);
-            QVERIFY(overlay.grab().save(screenshot));
-        }
-        QCOMPARE(finishing.count(), 0);
-        QVERIFY(QDir(output.path()).entryList(QDir::Files).isEmpty());
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("clipboard-before-editor"));
-    }
-
-    void transparentClientKeepsRealBackground_data() {
-        QTest::addColumn<bool>("fusion");
-        QTest::newRow("window") << false;
-        QTest::newRow("fusion") << true;
-    }
-    void transparentClientKeepsRealBackground() {
-        // Issue #34: a terminal with background-opacity 0 is alpha 0 nearly
-        // everywhere, including its bottom rows. The independent real
-        // background must show through, not the monitor snapshot.
-        QFETCH(bool, fusion);
-        QTemporaryDir output;
-        QVERIFY(output.isValid());
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = fusion ? hyprcapture::CaptureMode::Region : hyprcapture::CaptureMode::Window;
-        defaults.fushionMode = fusion;
-        defaults.windowBackground = hyprcapture::WindowBackground::Real;
-        defaults.inPlaceEditToolbar = true;
-        defaults.save = true;
-        defaults.saveDir = output.path().toStdString();
-        defaults.clipboard = false;
-        defaults.showThumbnail = false;
-        defaults.screenshotNotification = false;
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults).toStdString());
-        QVERIFY(session);
-        auto& window = session->windows.front();
-        QImage terminal(kWindowPixels, QImage::Format_RGBA8888);
-        terminal.fill(Qt::transparent);
-        const QRect glyphs(16, 16, 60, 12);
-        QPainter(&terminal).fillRect(glyphs, QColor(230, 230, 230));
-        QImage background(kWindowPixels, QImage::Format_RGBA8888);
-        background.fill(QColor(19, 63, 117));
-        const auto artifact = [&](const QImage& image) { return writeArtifact(image).toStdString(); };
-        QFile::remove(QString::fromStdString(window.artifactPath));
-        window.artifactPath = artifact(terminal);
-        window.realBackgroundPath = artifact(background);
-        window.realBackgroundWidth = background.width();
-        window.realBackgroundHeight = background.height();
-        QVERIFY(!window.artifactPath.empty() && !window.realBackgroundPath.empty());
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        overlay.show(); QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
-        auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
-        QVERIFY(editor);
-        QVERIFY(overlay.m_mode == hyprcapture::CaptureMode::Window);
-        const auto result = editor->resultImage();
-        QCOMPARE(result.size(), kWindowPixels);
-        for (const QPoint point : {QPoint(200, 120), QPoint(200, 230), QPoint(8, 232)})
-            QCOMPARE(result.pixelColor(point), QColor(19, 63, 117));
-        QCOMPARE(result.pixelColor(glyphs.center()), QColor(230, 230, 230));
-        QCOMPARE(overlay.renderResultImage(), result);
-        QVERIFY(QMetaObject::invokeMethod(editor, "confirmRequested", Qt::DirectConnection));
-        QTRY_VERIFY_WITH_TIMEOUT(!QDir(output.path()).entryList({"*.png"}, QDir::Files).isEmpty(), 5000);
-        const auto saved = output.filePath(QDir(output.path()).entryList({"*.png"}, QDir::Files).front());
-        QTRY_COMPARE_WITH_TIMEOUT(QImage(saved).convertToFormat(result.format()), result, 5000);
-    }
-
-    void missingWindowTailSamplesDesktopAtNativeScale() {
-        // The monitor snapshot is stored at native resolution; the repaired
-        // tail must come from beneath the window, not from logical offsets.
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.fushionMode = false;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
-        defaults.inPlaceEditToolbar = true;
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults).toStdString());
-        QVERIFY(session);
-        auto& monitor = session->monitors.front();
-        QImage desktop(QSize(kLogicalWidth, kLogicalHeight) * 2, QImage::Format_RGBA8888);
-        desktop.fill(QColor(17, 29, 53));
-        QPainter(&desktop).fillRect(QRect(QPoint(100, 100) * 2, kWindowPixels), QColor(200, 120, 40));
-        QFile::remove(QString::fromStdString(monitor.artifactPath));
-        monitor.artifactPath = writeArtifact(desktop).toStdString();
-        auto& window = session->windows.front();
-        QImage clipped(kWindowPixels, QImage::Format_RGBA8888);
-        clipped.fill(Qt::transparent);
-        QPainter(&clipped).fillRect(QRect(0, 0, kWindowPixels.width(), 200), QColor(34, 149, 98));
-        QFile::remove(QString::fromStdString(window.artifactPath));
-        window.artifactPath = writeArtifact(clipped).toStdString();
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        overlay.show(); QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
-        const auto result = overlay.renderResultImage();
-        QCOMPARE(result.pixelColor(200, 100), QColor(34, 149, 98));
-        for (const QPoint point : {QPoint(20, 205), QPoint(200, 230), QPoint(380, 236)})
-            QCOMPARE(result.pixelColor(point), QColor(200, 120, 40));
-    }
-
-    void realBackgroundSelectionLeavesForegroundUntouched() {
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
-        defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
-        overlay.show(); QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150,150));
-        auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
-        QVERIFY(editor);
-        const auto original = editor->resultImage();
-        // Real-background hydration went through the plugin window_capture
-        // dispatch; selecting it now leaves the foreground untouched.
-        QVERIFY(chooseBackground(overlay, "real"));
-        QCOMPARE(editor->resultImage(), original);
-        QVERIFY(chooseBackground(overlay, "transparent"));
-        QCOMPARE(editor->resultImage(), original);
-    }
-
-    void windowEditorMaskExcludesRoundedCorners_data() {
-        QTest::addColumn<bool>("stage");
-        QTest::newRow("desktop") << false;
-        QTest::newRow("stage") << true;
-    }
-    void windowEditorMaskExcludesRoundedCorners() {
-        QFETCH(bool, stage);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.fushionMode = false;
-        defaults.inPlaceEditToolbar = true;
-        const QRect window(100,100,200,120);
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults, true, QSize(800,600), window,
-                                                                 stage ? QRect(100,100,100,60) : QRect{}).toStdString());
-        QVERIFY(session);
-        session->windows.front().rounding = 40;
-        session->windows.front().selectionRounding = 20;
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        overlay.show();
-        QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, stage ? QPoint(150,130) : window.center());
-        auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
-        QTRY_VERIFY(editor && editor->isVisible());
-        const QRect canvas(400,300,300,180);
-        editor->setImageDisplayRect(canvas);
-        QImage parent(overlay.size(), QImage::Format_ARGB32_Premultiplied);
-        parent.fill(Qt::transparent);
-        QPainter painter(&parent);
-        overlay.render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground);
-        painter.end();
-        QCOMPARE(parent.pixelColor(canvas.center()), QColor(17,29,53));
-        // Native radius 40 becomes 60 on this canvas, regardless of Stage's
-        // thumbnail radius. These pixels lie outside/inside that curved edge.
-        QVERIFY(parent.pixelColor(canvas.topLeft() + QPoint(10,10)).blue() < 53);
-        QCOMPARE(parent.pixelColor(canvas.topLeft() + QPoint(45,20)), QColor(17,29,53));
-        QVERIFY(parent.pixelColor(canvas.bottomRight() - QPoint(10,10)).blue() < 53);
-    }
-
     void regionEditorResizesEveryEdgeAndCorner_data() {
         QTest::addColumn<QPoint>("handle");
         QTest::addColumn<QPoint>("delta");
@@ -1002,7 +632,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1020,7 +650,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1048,7 +678,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1075,195 +705,17 @@ class InPlaceEditorTest final : public QObject {
         QVERIFY(editor->resultImage().width() > 600);
     }
 
-    void stageOutlineScalesRoundingBeforeClipping_data() {
-        QTest::addColumn<bool>("authoritative");
-        QTest::newRow("legacy-scaled") << false;
-        QTest::newRow("rendered-radius") << true;
-    }
-    void stageOutlineScalesRoundingBeforeClipping() {
-        QFETCH(bool, authoritative);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
-        const QRect thumbnail(12, 80, 90, 66);
-        defaults.fushionMode = false; // Exercise the independent window outline.
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults, true, QSize(800,600),
-            QRect(1100,300,300,220), thumbnail).toStdString());
-        QVERIFY(session.has_value());
-        session->windows.front().rounding = authoritative ? 100 : 40;
-        if (authoritative)
-            session->windows.front().selectionRounding = 12;
-        session->windows.front().selectionClipGeometry->width /= 2;
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        overlay.show(); QTest::qWait(30);
-        const auto image = overlay.grab().toImage();
-        const auto ratio = image.devicePixelRatio();
-        int brightness = 0;
-        for (int y = 0; y < 2; ++y) {
-            const auto color = image.pixelColor(qRound((thumbnail.x()+20)*ratio), qRound((thumbnail.y()+y)*ratio));
-            brightness = std::max(brightness, color.red());
-        }
-        // Radius 40 becomes 12 at 30% scale. The old native-sized radius
-        // curves away here; clipping the preview must not halve it again.
-        QVERIFY2(brightness > 70, "Stage outline still uses the native window radius");
-    }
-
-    void windowHighlightUsesSelectionGeometry_data() {
-        QTest::addColumn<QString>("preview");
-        QTest::addColumn<bool>("fusion");
-        for (const auto& preview : {QString("desktop"), QString("overview"), QString("stage-scaled"), QString("stage-rendered")}) {
-            QTest::newRow(qPrintable(preview + "-window")) << preview << false;
-            QTest::newRow(qPrintable(preview + "-fusion")) << preview << true;
-        }
-    }
-    void windowHighlightUsesSelectionGeometry() {
-        QFETCH(QString, preview);
-        QFETCH(bool, fusion);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.fushionMode = fusion;
-        defaults.confirmBeforeCapture = true;
-        const QRect nativeWindow(300, 220, 300, 220);
-        const QRect thumbnail(20, 80, 90, 66);
-        const bool overview = preview != "desktop";
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults, true, QSize(800, 600), nativeWindow,
-                                                                 overview ? thumbnail : QRect{}).toStdString());
-        QVERIFY(session);
-        auto& window = session->windows.front();
-        window.zIndex = 1;
-        window.rounding = overview ? 40 : 0;
-        window.stagePreview = preview.startsWith("stage");
-        if (preview == "stage-rendered") {
-            window.rounding = 100;
-            window.selectionRounding = 12;
-        }
-        if (overview)
-            window.selectionClipGeometry->width /= 2;
-        if (overview) {
-            auto other = window;
-            other.address = "0xother";
-            other.focused = false;
-            other.zIndex = 0;
-            other.fullGeometry.x += 400;
-            other.visibleGeometry.x += 400;
-            other.selectionGeometry->x += 120;
-            other.selectionClipGeometry->x += 120;
-            session->windows.push_back(other);
-        }
-        const QRect target = overview ? thumbnail : nativeWindow;
-        session->cursorPosition = hyprcapture::Point{double(target.x() + target.width() / 4), double(target.center().y())};
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
-        overlay.show();
-        QTest::qWait(30);
-        QImage image = overlay.grab().toImage();
-        const auto colorAt = [&](const QPoint& point) {
-            return image.pixelColor(qRound(point.x() * image.devicePixelRatio()), qRound(point.y() * image.devicePixelRatio()));
-        };
-        const QColor desktop(17, 29, 53);
-        QCOMPARE(colorAt(QPoint(target.x() + target.width() / 4, target.center().y())), desktop);
-        if (overview) {
-            QVERIFY(colorAt(nativeWindow.center()).blue() < desktop.blue());
-            QVERIFY(colorAt(QPoint(thumbnail.right() - 5, thumbnail.center().y())).blue() < desktop.blue());
-            QVERIFY(colorAt(thumbnail.topLeft() + QPoint(2, 2)).blue() < desktop.blue());
-            if (preview.startsWith("stage"))
-                QCOMPARE(colorAt(thumbnail.topLeft() + QPoint(14, 4)), desktop);
-            else
-                QVERIFY(colorAt(thumbnail.topLeft() + QPoint(14, 4)).blue() < desktop.blue());
-            QVERIFY(colorAt(QPoint(thumbnail.right(), thumbnail.center().y())).red() < 70);
-        }
-        QTest::keyClick(&overlay, Qt::Key_Return);
-        QCOMPARE(finishing.count(), 0);
-        QVERIFY(!overlay.findChild<AnnotationEditor*>("inPlaceEditor"));
-        image = overlay.grab().toImage();
-        QCOMPARE(colorAt(QPoint(target.x() + target.width() / 4, target.center().y())), desktop);
-        if (overview) {
-            const QPoint cursor(target.x() + target.width() / 4, target.center().y());
-            QWheelEvent wheel(cursor, overlay.mapToGlobal(cursor), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-            QApplication::sendEvent(&overlay, &wheel);
-            image = overlay.grab().toImage();
-            QVERIFY(colorAt(cursor).blue() < desktop.blue());
-            QCOMPARE(colorAt(cursor + QPoint(120, 0)), desktop);
-            QVERIFY(colorAt(nativeWindow.center()).blue() < desktop.blue());
-            QVERIFY(colorAt(QPoint(thumbnail.right() + 120, thumbnail.center().y())).red() < 70);
-            QCOMPARE(finishing.count(), 0);
-        }
-    }
-
-    void stageWindowOpensCenteredAtNativeResolution_data() {
-        QTest::addColumn<bool>("fullscreen");
-        QTest::addColumn<bool>("fusion");
-        QTest::newRow("window-regular") << false << false;
-        QTest::newRow("window-fullscreen-client") << true << false;
-        QTest::newRow("fusion-regular") << false << true;
-        QTest::newRow("fusion-fullscreen-client") << true << true;
-    }
-    void stageWindowOpensCenteredAtNativeResolution() {
-        QFETCH(bool, fullscreen);
-        QFETCH(bool, fusion);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.inPlaceEditToolbar = true;
-        defaults.captureFullscreenClientsAsMonitor = true;
-        defaults.fushionMode = fusion;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
-        const QRect nativeWindow(1100, 300, 300, 220);
-        const QRect thumbnail(12, 80, 90, 66);
-        auto session = hyprcapture::decodeSessionJson(sessionJson(defaults, true, QSize(800, 600), nativeWindow, thumbnail, fullscreen).toStdString());
-        QVERIFY(session.has_value());
-        session->windows.front().selectionClipGeometry->width /= 2;
-        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
-        overlay.show(); QTest::qWait(30);
-        if (!fusion) {
-            QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(thumbnail.right() - 2, thumbnail.center().y()));
-            QVERIFY(!overlay.findChild<AnnotationEditor*>("inPlaceEditor"));
-        }
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(thumbnail.left() + thumbnail.width() / 4, thumbnail.center().y()));
-        auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
-        QVERIFY(editor && editor->isVisible());
-        const QRect canvas = editor->canvasGeometry();
-        QVERIFY(overlay.rect().contains(canvas));
-        QVERIFY(qAbs(canvas.center().x() - overlay.rect().center().x()) <= 2);
-        QVERIFY(canvas.width() > thumbnail.width());
-        QCOMPARE(editor->resultImage().size(), nativeWindow.size() * 2);
-        QVERIFY(chooseBackground(overlay, QStringLiteral("white")));
-        QCOMPARE(editor->canvasGeometry(), canvas);
-        QCOMPARE(editor->resultImage().size(), nativeWindow.size() * 2);
-    }
-
-    void windowEditorRetainsOffscreenPosition_data() {
-        QTest::addColumn<QRect>("window");
-        QTest::newRow("left") << QRect(-40, 100, 300, 220);
-        QTest::newRow("right-bottom") << QRect(600, 450, 300, 220);
-    }
-    void windowEditorRetainsOffscreenPosition() {
-        QFETCH(QRect, window);
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults, true, QSize(800, 600), window));
-        overlay.show(); QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, window.intersected(overlay.rect()).center());
-        auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
-        QVERIFY(editor && editor->isVisible());
-        QCOMPARE(editor->canvasGeometry(), window);
-        QCOMPARE(editor->resultImage().size(), window.size() * 2);
-        QVERIFY(chooseBackground(overlay, QStringLiteral("white")));
-        QCOMPARE(editor->canvasGeometry(), window);
-    }
-
     void modeChangeAndReselectReturnToSelection() {
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Fullscreen;
         defaults.inPlaceEditToolbar = true;
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1298,7 +750,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
@@ -1318,16 +770,15 @@ class InPlaceEditorTest final : public QObject {
 
     void zoomAndPanMoveCaptureToolbarCluster() {
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1359,41 +810,24 @@ class InPlaceEditorTest final : public QObject {
 
     void disabledOptionRetainsLegacyFinish() {
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = false;
         defaults.save = false;
         defaults.clipboard = false;
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
-        const QString json = sessionJson(defaults);
-        QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, json);
-        QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
-        overlay.show();
-        QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
-        QCOMPARE(finishing.count(), 1);
-        auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
-        QVERIFY(!editor || !editor->isVisible());
-        // Scope destruction cancels the fade callback before legacy output runs.
-    }
-
-    void missingWindowDoesNotBeginEditingOrOutput() {
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.fushionMode = false; // Fusion intentionally falls back to a monitor click.
-        defaults.inPlaceEditToolbar = true;
         const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
+        QTest::keyClick(&overlay, Qt::Key_Return);
+        QCOMPARE(finishing.count(), 1);
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(!editor || !editor->isVisible());
-        QVERIFY(overlay.isVisible());
-        QCOMPARE(finishing.count(), 0);
+        // Scope destruction cancels the fade callback before legacy output runs.
     }
 
     void successfulPinUsesNormalOutputFlow_data() {
@@ -1419,16 +853,15 @@ class InPlaceEditorTest final : public QObject {
             qunsetenv("HYPRCAPTURE_TEST_THUMBNAIL");
         });
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
         defaults.save = save; defaults.clipboard = clipboard; defaults.showThumbnail = thumbnail;
         defaults.screenshotNotification = false;
         defaults.saveDir = output.path().toStdString();
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show(); QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
         QVERIFY(editor);
         auto* canvas = editor->findChild<QWidget*>("annotationCanvas");
@@ -1466,18 +899,17 @@ class InPlaceEditorTest final : public QObject {
         QTemporaryDir output;
         QVERIFY(output.isValid());
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.saveDir = output.path().toStdString();
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-pin"));
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1517,19 +949,18 @@ class InPlaceEditorTest final : public QObject {
         QTemporaryDir output;
         QVERIFY(output.isValid());
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.save = false;
         defaults.clipboard = false;
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
         defaults.saveDir = output.path().toStdString();
-        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1567,21 +998,20 @@ class InPlaceEditorTest final : public QObject {
         QCOMPARE(blocker.write("existing-file"), qint64(13));
         blocker.close();
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.save = !manual;
         defaults.clipboard = false;
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
         defaults.saveDir = blockerPath.toStdString();
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1629,22 +1059,21 @@ class InPlaceEditorTest final : public QObject {
         QTemporaryDir output;
         QVERIFY(output.isValid());
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.save = false;
         defaults.clipboard = clipboard;
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
         defaults.saveDir = output.path().toStdString();
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-confirm"));
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1667,20 +1096,20 @@ class InPlaceEditorTest final : public QObject {
         QTemporaryDir output;
         QVERIFY(output.isValid());
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.save = true;
         defaults.clipboard = true;
         defaults.showThumbnail = true;
         defaults.saveDir = output.path().toStdString();
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-cancel"));
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1703,17 +1132,16 @@ class InPlaceEditorTest final : public QObject {
         if (screenshot.isEmpty())
             QSKIP("Set HYPRCAPTURE_TEST_WIDE_SCREENSHOT to render the desktop-width review fixture");
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::White;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         const QRect window(360, 180, 600, 360);
-        const QString json = sessionJson(defaults, true, QSize(1440, 900), window);
+        const QString json = sessionJson(defaults, false, QSize(1440, 900), window);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, window.center());
+        selectRegion(overlay, window.topLeft(), window.bottomRight());
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1751,22 +1179,21 @@ class InPlaceEditorTest final : public QObject {
         QTemporaryDir output;
         QVERIFY(output.isValid());
         hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Window;
-        defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
+        defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
         defaults.clipboard = false;
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
         defaults.filenameTemplate = "edited.png";
         defaults.saveDir = output.path().toStdString();
-        const QString json = sessionJson(defaults);
+        const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
         CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-save"));
         overlay.show();
         QTest::qWait(30);
-        QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
         auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
         QVERIFY(editor);
         QTRY_VERIFY(editor->isVisible());
@@ -1792,7 +1219,7 @@ class InPlaceEditorTest final : public QObject {
         const QImage exported(output.filePath(QStringLiteral("edited.png")));
         QCOMPARE(exported.size(), kWindowPixels);
         QCOMPARE(exported.convertToFormat(QImage::Format_RGBA8888), annotated.convertToFormat(QImage::Format_RGBA8888));
-        QCOMPARE(exported.pixelColor(8, 8).alpha(), 0);
+        QCOMPARE(exported.pixelColor(8, 8), QColor(17, 29, 53));
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("clipboard-before-save"));
         QTest::qWait(30);
     }
@@ -1824,7 +1251,7 @@ int editorLive(int argc,char** argv) {
     defaults.mode=hyprcapture::CaptureMode::Fullscreen;
     defaults.inPlaceEditToolbar=true;
     defaults.save=false;defaults.clipboard=false;defaults.showThumbnail=false;
-    defaults.screenshotNotification=false;defaults.rememberSettings=false;defaults.fushionMode=false;
+    defaults.screenshotNotification=false;defaults.rememberSettings=false;
     hyprcapture::CaptureSession session;
     session.id="hdr-editor-live";session.defaults=defaults;
     hyprcapture::MonitorInfo monitor;
