@@ -454,7 +454,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.ocr=fakeOcr(kOcrJson,{},"json","capture"); defaults.saveDir=output.path().toStdString();
         defaults.save=true; defaults.clipboard=true; defaults.showThumbnail=true;
         defaults.rememberSettings=false;
-        CaptureOverlay overlay(defaults,false,false,false,sessionJson(defaults));
+        CaptureOverlay overlay(defaults,false,sessionJson(defaults));
         overlay.show(); overlay.beginInPlaceEdit();
         auto* editor=overlay.m_editor; QVERIFY(editor);
         auto* layer=editor->findChild<hyprcapture::ui::LiveTextLayer*>();
@@ -547,7 +547,7 @@ class InPlaceEditorTest final : public QObject {
             monitor.artifactWidth = 3;
             monitor.artifactHeight = 2;
             session.monitors.push_back(monitor);
-            CaptureOverlay overlay(session.defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+            CaptureOverlay overlay(session.defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
             QCOMPARE(overlay.m_monitorArtifacts.size(), std::size_t(1));
             const auto& logical = overlay.m_monitorArtifacts.front().image;
             QCOMPARE(logical.size(), transform % 2 ? QSize(2, 3) : QSize(3, 2));
@@ -578,7 +578,7 @@ class InPlaceEditorTest final : public QObject {
             monitor.artifactHeight = 1;
             monitor.hdrActive = true;
             session.monitors.push_back(monitor);
-            CaptureOverlay overlay(session.defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+            CaptureOverlay overlay(session.defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
             QCOMPARE(overlay.m_monitorArtifacts.size(), std::size_t(1));
             const auto& hdr = overlay.m_monitorArtifacts.front().hdrImage;
             QCOMPARE(hdr.format(), QImage::Format_RGBA16FPx4);
@@ -620,7 +620,7 @@ class InPlaceEditorTest final : public QObject {
             monitor.artifactHeight = pixels.height();
             session.monitors.push_back(monitor);
         }
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
         const auto stitched = CaptureOverlay::renderDesktopSnapshot({0, 0, 128, 48}, false, overlay.m_monitorArtifacts, false, false);
         QCOMPARE(stitched.size(), QSize(256, 96));
         for (int y : {47, 48, 55, 56}) {
@@ -650,7 +650,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.save = defaults.showThumbnail = false;
         defaults.clipboard = true;
-        auto overlay = std::make_unique<CaptureOverlay>(defaults, false, false, false, sessionJson(defaults, false));
+        auto overlay = std::make_unique<CaptureOverlay>(defaults, false, sessionJson(defaults, false));
         const auto image = overlay->m_monitorArtifacts.front().image;
         overlay->saveImage(image, {}, {}, {}, {}, false, defaults.mode, {});
         overlay->m_captureAborted = true;
@@ -678,7 +678,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::White;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.m_hasHdrScreen = true;
         overlay.m_defaults.screenshotFormat = "heic";
         QVERIFY(!overlay.m_windowArtifacts.empty());
@@ -722,7 +722,7 @@ class InPlaceEditorTest final : public QObject {
         const auto globals = hyprcapture::ui::HdrBackdrop::globalsRequestsForTest();
         const bool gpu = hyprcapture::ui::HdrUpload::rendererStartedForTest();
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show();
         QCoreApplication::processEvents();
         QCOMPARE(hyprcapture::ui::HdrBackdrop::globalsRequestsForTest(), globals);
@@ -730,7 +730,7 @@ class InPlaceEditorTest final : public QObject {
         QVERIFY(overlay.m_hdrBackdrops.empty());
         QVERIFY(qApp->findChildren<QTimer*>("hyprcaptureHdrDrain").empty());
         // A dormant linear snapshot on an SDR output must not start EGL either.
-        CaptureOverlay dormant(defaults, false, false, false, hdrSessionJson(defaults, false));
+        CaptureOverlay dormant(defaults, false, hdrSessionJson(defaults, false));
         QCOMPARE(hyprcapture::ui::HdrUpload::rendererStartedForTest(), gpu);
         QCOMPARE(hyprcapture::ui::HdrBackdrop::globalsRequestsForTest(), globals);
     }
@@ -739,7 +739,7 @@ class InPlaceEditorTest final : public QObject {
         if (!hyprcapture::ui::HdrUpload::gpuSupportedForTest()) QSKIP("Build without dmabuf GPU support");
         const auto globals = hyprcapture::ui::HdrBackdrop::globalsRequestsForTest();
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, false, false, false, hdrSessionJson(defaults, true));
+        CaptureOverlay overlay(defaults, false, hdrSessionJson(defaults, true));
         QVERIFY(hyprcapture::ui::HdrUpload::rendererStartedForTest());
         QCOMPARE(hyprcapture::ui::HdrBackdrop::globalsRequestsForTest(), globals + 1);
         QVERIFY(qApp->findChildren<QTimer*>("hyprcaptureHdrDrain").empty());
@@ -791,7 +791,7 @@ class InPlaceEditorTest final : public QObject {
         info.artifactPath = writeArtifact(image).toStdString();
         info.artifactWidth = image.width(); info.artifactHeight = image.height();
         QVERIFY(!info.artifactPath.empty());
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         QVERIFY(!overlay.m_windowArtifacts.empty());
         auto& window = overlay.m_windowArtifacts.front();
         if (background == "real") {
@@ -819,7 +819,7 @@ class InPlaceEditorTest final : public QObject {
     void normalHdrInkNeverQueuesCompositionAndBaseStaysImmutable() {
         hyprcapture::CaptureDefaults defaults; defaults.mode=hyprcapture::CaptureMode::Fullscreen;
         defaults.screenshotFormat="heic";
-        CaptureOverlay overlay(defaults,false,false,false,hdrSessionJson(defaults,true));
+        CaptureOverlay overlay(defaults,false,hdrSessionJson(defaults,true));
         overlay.beginInPlaceEdit(); QVERIFY(overlay.m_editor);
         overlay.invalidateHdrEditBase();
         QImage base(overlay.m_editor->resultImage().size(),QImage::Format_RGBA16FPx4_Premultiplied); base.fill(Qt::white);
@@ -856,7 +856,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::Real;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.beginInPlaceEdit();
         overlay.m_selectedWindowIndex = 0;
         auto backdrop = std::make_unique<hyprcapture::ui::HdrBackdrop>(nullptr);
@@ -892,7 +892,7 @@ class InPlaceEditorTest final : public QObject {
     void hdrResizeCoalescesLatestSnapshot() {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults, false));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         overlay.m_hasHdrScreen = true;
         overlay.m_monitorArtifacts.front().hdrImage = hyprcapture::ui::sdrToHdr(overlay.m_monitorArtifacts.front().image);
         overlay.m_dragStart = {20, 20}; overlay.m_dragEnd = {200, 200};
@@ -929,7 +929,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.windowBackground = hyprcapture::WindowBackground::White;
         defaults.save = false; defaults.clipboard = false;
         defaults.showThumbnail = false; defaults.screenshotNotification = false;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.beginInPlaceEdit();
         overlay.m_defaults.screenshotFormat = "heic";
         auto* pool = QThreadPool::globalInstance();
@@ -972,7 +972,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::White;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.m_hasHdrScreen = true;
         overlay.m_windowArtifacts.front().hdrImage = hyprcapture::ui::sdrToHdr(overlay.m_windowArtifacts.front().image);
         overlay.beginInPlaceEdit();
@@ -990,7 +990,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::White;
         defaults.inPlaceEditToolbar = true;
-        auto overlay = std::make_unique<CaptureOverlay>(defaults, false, false, false, sessionJson(defaults));
+        auto overlay = std::make_unique<CaptureOverlay>(defaults, false, sessionJson(defaults));
         auto* pool = QThreadPool::globalInstance();
         pool->waitForDone();
         const int oldMax = pool->maxThreadCount();
@@ -1017,7 +1017,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::Real;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         auto& window = overlay.m_windowArtifacts.front();
         window.visibleGeometry = window.fullGeometry;
         window.rounding = 0;
@@ -1051,7 +1051,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.windowBackground = hyprcapture::WindowBackground::Real;
         defaults.inPlaceEditToolbar = true;
         const QRect geometry(100, 30, 1193, 828); // 2386x1656 at scale 2
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults, true, QSize(1440, 900), geometry));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, true, QSize(1440, 900), geometry));
         auto& window = overlay.m_windowArtifacts.front();
         window.hdrImage = hyprcapture::ui::sdrToHdr(window.image);
         window.realBackground = QImage(window.image.size(), QImage::Format_RGBA8888);
@@ -1078,7 +1078,7 @@ class InPlaceEditorTest final : public QObject {
     void windowHighlightKeepsCornersDimmed() {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Window;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         QVERIFY(!overlay.m_windowArtifacts.empty());
         auto& window = overlay.m_windowArtifacts.front();
         window.rounding = 24;
@@ -1108,7 +1108,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.mode = hyprcapture::CaptureMode::Region;
         // Inject stalled protocol/GPU state into a real overlay. Native surface
         // readiness is controllable offscreen; no driver or sleep is required.
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults, false));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, false));
         auto& first = overlay.m_monitorArtifacts.front();
         first.hdrActive = true;
         first.logicalGeometry.setWidth(400);
@@ -1168,7 +1168,7 @@ class InPlaceEditorTest final : public QObject {
         const auto nativeBefore = hyprcapture::ui::HdrBackdrop::globalsRequestsForTest();
         const auto gpuBefore = hyprcapture::ui::HdrUpload::rendererStartedForTest();
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, false, false, false, hdrSessionJson(defaults, false));
+        CaptureOverlay overlay(defaults, false, hdrSessionJson(defaults, false));
         overlay.show();
         const auto pixels = overlay.grab().toImage();
         QVERIFY(pixels.pixelColor(400, 100).alpha() > 0);
@@ -1180,7 +1180,7 @@ class InPlaceEditorTest final : public QObject {
     }
     void hdrStartupGateIsEnabledFromSessionAndScopedToOutput() {
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, false, false, false, hdrSessionJson(defaults, true));
+        CaptureOverlay overlay(defaults, false, hdrSessionJson(defaults, true));
         QVERIFY(overlay.m_hdrStartupWaiting);
         QVERIFY(overlay.m_toolbar->isHidden());
         CaptureOverlay sdrPeer(overlay, QRect(1000, 0, 800, 600), false);
@@ -1190,7 +1190,7 @@ class InPlaceEditorTest final : public QObject {
     }
     void hdrStartupTimerReleasesStalledUpload() {
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, false, false, false, hdrSessionJson(defaults, true));
+        CaptureOverlay overlay(defaults, false, hdrSessionJson(defaults, true));
         auto stalled = hyprcapture::ui::HdrUpload::pendingForTest(overlay.m_monitorArtifacts.front().hdrImage);
         overlay.m_monitorArtifacts.front().hdrUpload = stalled;
         QElapsedTimer elapsed;
@@ -1208,7 +1208,7 @@ class InPlaceEditorTest final : public QObject {
         const auto globals = hyprcapture::ui::HdrBackdrop::globalsRequestsForTest();
         const auto gpu = hyprcapture::ui::HdrUpload::rendererStartedForTest();
         hyprcapture::CaptureDefaults defaults;
-        CaptureOverlay overlay(defaults, true, false, false, hdrSessionJson(defaults, true));
+        CaptureOverlay overlay(defaults, true, hdrSessionJson(defaults, true));
         QVERIFY(!overlay.m_hdrStartupWaiting);
         QVERIFY(!overlay.m_hdrStartupTimer);
         QCOMPARE(hyprcapture::ui::HdrBackdrop::globalsRequestsForTest(), globals);
@@ -1216,7 +1216,7 @@ class InPlaceEditorTest final : public QObject {
     }
     void hdrCloseBeforeDriverCompletes() {
         hyprcapture::CaptureDefaults defaults;
-        auto overlay=std::make_unique<CaptureOverlay>(defaults,false,false,false,sessionJson(defaults));
+        auto overlay=std::make_unique<CaptureOverlay>(defaults,false,sessionJson(defaults));
         QVERIFY(!overlay->m_monitorArtifacts.empty());
         auto pending=hyprcapture::ui::HdrUpload::pendingForTest(overlay->m_monitorArtifacts.front().image);
         overlay->m_monitorArtifacts.front().hdrUpload=pending;
@@ -1272,7 +1272,7 @@ class InPlaceEditorTest final : public QObject {
         monitor.artifactFormat = "rgba16f-linear-srgb";
         monitor.hdrActive = true;
         {
-            CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+            CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
             QVERIFY(!QFile::exists(path));
             overlay.m_monitorArtifacts.front().hdrUpload = hyprcapture::ui::HdrUpload::pendingForTest(overlay.m_monitorArtifacts.front().hdrImage);
             overlay.m_monitorArtifacts.front().hdrUpload->failForTest();
@@ -1312,7 +1312,7 @@ class InPlaceEditorTest final : public QObject {
                         other.hdrActive = true;
                         session->monitors.push_back(other);
                     }
-                    CaptureOverlay overlay(defaults,false,false,false,QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+                    CaptureOverlay overlay(defaults,false,QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
                     overlay.show();
                     QCoreApplication::processEvents();
                     auto* control = overlay.findChild<QWidget*>("dynamicRangeControl");
@@ -1390,7 +1390,7 @@ class InPlaceEditorTest final : public QObject {
         monitor.artifactFormat = "rgba16f-linear-srgb"; monitor.artifactReferenceNits = 203;
         monitor.artifactPath = path.toStdString(); monitor.artifactWidth = linear.width(); monitor.artifactHeight = linear.height();
         session.monitors.push_back(monitor);
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
         QVERIFY(!QFile::exists(path)); // mapped float pixels must survive unlink
         overlay.show();
         QTRY_VERIFY_WITH_TIMEOUT(!overlay.m_hdrStartupWaiting, 500);
@@ -1479,7 +1479,7 @@ class InPlaceEditorTest final : public QObject {
         monitor.artifactHeight = expected.height();
         monitor.artifactTopDown = topDown;
         session.monitors.push_back(monitor);
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(session)));
         QVERIFY(!QFile::exists(path));
         QCOMPARE(overlay.property("overlayOpacity").toDouble(), 1.0);
         overlay.show();
@@ -1504,7 +1504,7 @@ class InPlaceEditorTest final : public QObject {
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
 
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-editor"));
         overlay.show();
@@ -1634,7 +1634,7 @@ class InPlaceEditorTest final : public QObject {
             window.artifactReferenceNits = 80;
         }
         QVERIFY(!window.artifactPath.empty() && !window.realBackgroundPath.empty());
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         overlay.show(); QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1674,7 +1674,7 @@ class InPlaceEditorTest final : public QObject {
         QPainter(&clipped).fillRect(QRect(0, 0, kWindowPixels.width(), 200), QColor(34, 149, 98));
         QFile::remove(QString::fromStdString(window.artifactPath));
         window.artifactPath = writeArtifact(clipped).toStdString();
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         overlay.show(); QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
         const auto result = overlay.renderResultImage();
@@ -1688,7 +1688,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.windowBackground = hyprcapture::WindowBackground::Transparent;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show(); QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150,150));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1719,7 +1719,7 @@ class InPlaceEditorTest final : public QObject {
         QVERIFY(session);
         session->windows.front().rounding = 40;
         session->windows.front().selectionRounding = 20;
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         overlay.show();
         QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, stage ? QPoint(150,130) : window.center());
@@ -1744,7 +1744,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show();
         QTest::qWait(30);
         selectRegion(overlay, QPoint(200,180), QPoint(349,279));
@@ -1781,7 +1781,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1799,7 +1799,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1827,7 +1827,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Region;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         overlay.show(); QTest::qWait(30);
         selectRegion(overlay, QPoint(200, 180), QPoint(349, 279));
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -1873,7 +1873,7 @@ class InPlaceEditorTest final : public QObject {
         if (authoritative)
             session->windows.front().selectionRounding = 12;
         session->windows.front().selectionClipGeometry->width /= 2;
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         overlay.show(); QTest::qWait(30);
         const auto image = overlay.grab().toImage();
         const auto ratio = image.devicePixelRatio();
@@ -1931,7 +1931,7 @@ class InPlaceEditorTest final : public QObject {
         }
         const QRect target = overview ? thumbnail : nativeWindow;
         session->cursorPosition = hyprcapture::Point{double(target.x() + target.width() / 4), double(target.center().y())};
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -1991,7 +1991,7 @@ class InPlaceEditorTest final : public QObject {
         auto session = hyprcapture::decodeSessionJson(sessionJson(defaults, true, QSize(800, 600), nativeWindow, thumbnail, fullscreen).toStdString());
         QVERIFY(session.has_value());
         session->windows.front().selectionClipGeometry->width /= 2;
-        CaptureOverlay overlay(defaults, false, false, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
+        CaptureOverlay overlay(defaults, false, QString::fromStdString(hyprcapture::encodeSessionJson(*session)));
         overlay.show(); QTest::qWait(30);
         if (!fusion) {
             QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(thumbnail.right() - 2, thumbnail.center().y()));
@@ -2020,7 +2020,7 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults;
         defaults.mode = hyprcapture::CaptureMode::Window;
         defaults.inPlaceEditToolbar = true;
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults, true, QSize(800, 600), window));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults, true, QSize(800, 600), window));
         overlay.show(); QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, window.intersected(overlay.rect()).center());
         auto* editor = overlay.findChild<AnnotationEditor*>("inPlaceEditor");
@@ -2038,7 +2038,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.inPlaceEditToolbar = true;
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2079,7 +2079,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.inPlaceEditToolbar = true;
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2102,7 +2102,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.inPlaceEditToolbar = true;
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2146,7 +2146,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.screenshotNotification = false;
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2164,7 +2164,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.inPlaceEditToolbar = true;
         const QString json = sessionJson(defaults, false);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2173,38 +2173,6 @@ class InPlaceEditorTest final : public QObject {
         QVERIFY(!editor || !editor->isVisible());
         QVERIFY(overlay.isVisible());
         QCOMPARE(finishing.count(), 0);
-    }
-
-    void recordingBypassesEditor() {
-        hyprcapture::CaptureDefaults defaults;
-        defaults.mode = hyprcapture::CaptureMode::Fullscreen;
-        defaults.inPlaceEditToolbar = true;
-        defaults.recordCountdownSeconds = 0;
-        const QString json = sessionJson(defaults);
-        QVERIFY(!json.isEmpty());
-        const QString runtime = QFileInfo(hyprcapture::ui::runtimeFile(QStringLiteral("probe"), QStringLiteral(".txt"))).absolutePath();
-        const auto before = QDir(runtime).entryList({QStringLiteral("record-request-*.json")}, QDir::Files);
-        {
-            CaptureOverlay overlay(defaults, false, true, false, json);
-            QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
-            overlay.show();
-            QTest::qWait(30);
-            QTest::keyClick(&overlay, Qt::Key_Return);
-            QCOMPARE(finishing.count(), 1);
-            auto* editor = overlay.findChild<AnnotationEditor*>(QStringLiteral("inPlaceEditor"));
-            QVERIFY(!editor || !editor->isVisible());
-            // The compositor dispatch timer runs after 120 ms. Destroy its owner
-            // without processing events so this test never starts a recording.
-        }
-        const auto after = QDir(runtime).entryList({QStringLiteral("record-request-*.json")}, QDir::Files);
-        bool requestWritten = false;
-        for (const QString& name : after) {
-            if (!before.contains(name)) {
-                requestWritten = true;
-                QFile::remove(QDir(runtime).filePath(name));
-            }
-        }
-        QVERIFY(requestWritten);
     }
 
     void successfulPinUsesNormalOutputFlow_data() {
@@ -2236,7 +2204,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.save = save; defaults.clipboard = clipboard; defaults.showThumbnail = thumbnail;
         defaults.screenshotNotification = false;
         defaults.saveDir = output.path().toStdString();
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show(); QTest::qWait(30);
         QTest::mouseClick(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(150, 150));
@@ -2283,7 +2251,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.saveDir = output.path().toStdString();
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-pin"));
         overlay.show();
@@ -2336,7 +2304,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.showThumbnail = false;
         defaults.screenshotNotification = false;
         defaults.saveDir = output.path().toStdString();
-        CaptureOverlay overlay(defaults, false, false, false, sessionJson(defaults));
+        CaptureOverlay overlay(defaults, false, sessionJson(defaults));
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2388,7 +2356,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.saveDir = blockerPath.toStdString();
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2450,7 +2418,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.saveDir = output.path().toStdString();
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-confirm"));
         overlay.show();
@@ -2486,7 +2454,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.saveDir = output.path().toStdString();
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-cancel"));
         overlay.show();
@@ -2520,7 +2488,7 @@ class InPlaceEditorTest final : public QObject {
         const QRect window(360, 180, 600, 360);
         const QString json = sessionJson(defaults, true, QSize(1440, 900), window);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         overlay.show();
         QTest::qWait(30);
@@ -2572,7 +2540,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.saveDir = output.path().toStdString();
         const QString json = sessionJson(defaults);
         QVERIFY(!json.isEmpty());
-        CaptureOverlay overlay(defaults, false, false, false, json);
+        CaptureOverlay overlay(defaults, false, json);
         QSignalSpy finishing(&overlay, &CaptureOverlay::finishingStarted);
         QApplication::clipboard()->setText(QStringLiteral("clipboard-before-save"));
         overlay.show();
@@ -2645,7 +2613,7 @@ int hdrEditorLive(int argc,char** argv) {
     monitor.artifactPath=path.toStdString();monitor.artifactWidth=512;monitor.artifactHeight=256;
     monitor.artifactFormat="rgba16f-linear-srgb";monitor.artifactReferenceNits=173;
     session.monitors.push_back(monitor);
-    CaptureOverlay overlay(defaults,false,false,false,QString::fromStdString(hyprcapture::encodeSessionJson(session)));
+    CaptureOverlay overlay(defaults,false,QString::fromStdString(hyprcapture::encodeSessionJson(session)));
     overlay.show();QTest::qWait(1000);
     QTest::keyClick(&overlay,Qt::Key_Return);QTest::qWait(600);
     auto* editor=overlay.findChild<AnnotationEditor*>("inPlaceEditor");

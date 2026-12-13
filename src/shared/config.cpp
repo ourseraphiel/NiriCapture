@@ -233,59 +233,6 @@ WindowWheelScope parseWindowWheelScope(std::string_view value, WindowWheelScope 
     return fallback;
 }
 
-RecordAudio parseRecordAudio(std::string_view value, RecordAudio fallback) {
-    if (value == "off") return RecordAudio::Off;
-    if (value == "system") return RecordAudio::System;
-    if (value == "microphone") return RecordAudio::Microphone;
-    if (value == "mix") return RecordAudio::Mix;
-    return fallback;
-}
-
-std::string toString(RecordAudio value) {
-    switch (value) {
-        case RecordAudio::Off: return "off";
-        case RecordAudio::System: return "system";
-        case RecordAudio::Microphone: return "microphone";
-        case RecordAudio::Mix: return "mix";
-    }
-    return "off";
-}
-
-RecordWindowBackend parseRecordWindowBackend(std::string_view value, RecordWindowBackend fallback) {
-    const auto v = normalized(value);
-    if (v == "auto" || v == "automatic")
-        return RecordWindowBackend::Auto;
-    if (v == "compositor" || v == "hyprcapture" || v == "exact")
-        return RecordWindowBackend::Compositor;
-    if (v == "gsr-visible" || v == "visible-gsr" || v == "gsr" || v == "region")
-        return RecordWindowBackend::GsrVisible;
-    return fallback;
-}
-
-std::string normalizeRecordFormat(std::string_view value) {
-    const auto v = normalized(value);
-    if (v == "mkv" || v == "matroska")
-        return "mkv";
-    if (v == "webm")
-        return "webm";
-    if (v == "mov" || v == "quicktime")
-        return "mov";
-    if (v == "gif")
-        return "gif";
-    if (v == "apng")
-        return "apng";
-    if (v == "webp")
-        return "webp";
-    if (v == "mp4" || v == "mpeg-4")
-        return "mp4";
-    return "mp4";
-}
-
-bool recordFormatIsImageAnimation(std::string_view value) {
-    const auto format = normalizeRecordFormat(value);
-    return format == "gif" || format == "apng" || format == "webp";
-}
-
 WatermarkPosition parseWatermarkPosition(std::string_view value, WatermarkPosition fallback) {
     const auto v = normalized(value);
     if (v == "up-left" || v == "top-left" || v == "upper-left")
@@ -361,15 +308,6 @@ std::string toString(WindowWheelScope value) {
         case WindowWheelScope::UnderCursor: return "under-cursor";
     }
     return "workspace";
-}
-
-std::string toString(RecordWindowBackend value) {
-    switch (value) {
-        case RecordWindowBackend::Auto: return "auto";
-        case RecordWindowBackend::Compositor: return "compositor";
-        case RecordWindowBackend::GsrVisible: return "gsr-visible";
-    }
-    return "auto";
 }
 
 std::string toString(WatermarkPosition value) {

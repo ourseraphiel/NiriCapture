@@ -1,6 +1,5 @@
 #include "shared/config.hpp"
 #include "shared/thumbnail_config.hpp"
-#include "shared/audio_source.hpp"
 #include "shared/protocol.hpp"
 
 #include <cstdlib>
@@ -59,7 +58,6 @@ int main() {
     require(CaptureDefaults{}.screenshotNotification, "screenshot notification default");
     require(CaptureDefaults{}.showHdrControl, "HDR control visible by default");
     require(!CaptureDefaults{}.hdrSaveSdr && CaptureDefaults{}.hdrDragFormat == "heic" && CaptureDefaults{}.hdrClipboardFormat == "heic", "HDR output defaults");
-    require(CaptureDefaults{}.recordWindowBackend == RecordWindowBackend::Auto, "record backend default");
     require(CaptureDefaults{}.fullscreenPreviewRounding == "auto", "fullscreen preview rounding default");
 
     require(parseFullscreenScope("all-monitors") == FullscreenScope::All, "all monitor scope parse");
@@ -76,17 +74,6 @@ int main() {
     require(parseWindowWheelScope("under_cursor") == WindowWheelScope::UnderCursor, "under cursor window wheel scope parse");
     require(parseWindowWheelScope("cursor") == WindowWheelScope::UnderCursor, "cursor window wheel scope alias");
     require(parseWindowWheelScope("bad", WindowWheelScope::UnderCursor) == WindowWheelScope::UnderCursor, "window wheel scope fallback");
-    require(parseRecordWindowBackend("automatic") == RecordWindowBackend::Auto, "automatic record backend alias");
-    require(parseRecordWindowBackend("visible_gsr") == RecordWindowBackend::GsrVisible, "visible gsr backend parse");
-    require(normalizeRecordFormat("animated_webp") == "mp4", "unknown record format fallback");
-    require(normalizeRecordFormat("matroska") == "mkv", "matroska record format parse");
-    require(normalizeRecordFormat("gif") == "gif", "gif record format parse");
-    require(normalizeRecordFormat("apng") == "apng", "apng record format parse");
-    require(normalizeRecordFormat("webp") == "webp", "webp record format parse");
-    require(recordFormatIsImageAnimation("gif"), "gif animation format detection");
-    require(recordFormatIsImageAnimation("apng"), "apng animation format detection");
-    require(recordFormatIsImageAnimation("webp"), "webp animation format detection");
-    require(!recordFormatIsImageAnimation("webm"), "webm is not image animation format");
     require(parseWatermarkPosition("central") == WatermarkPosition::Central, "central watermark position parse");
     require(parseWatermarkPosition("right-meddle") == WatermarkPosition::RightMiddle, "legacy watermark position alias");
     require(parseWatermarkPosition("top_center") == WatermarkPosition::UpMiddle, "top center watermark position parse");
@@ -96,8 +83,6 @@ int main() {
     require(toString(FullscreenScope::PerMonitor) == "per-monitor", "per monitor stringify");
     require(toString(OverlayScope::Focus) == "focus", "focus overlay scope stringify");
     require(toString(WindowBackground::FollowSystem) == "follow-system", "follow system stringify");
-    require(toString(RecordWindowBackend::Auto) == "auto", "auto record backend stringify");
-    require(toString(RecordWindowBackend::GsrVisible) == "gsr-visible", "visible gsr backend stringify");
     require(toString(WatermarkPosition::DownMiddle) == "down-middle", "down middle stringify");
 
     const auto expanded = expandUserPath("~/Pictures/Screenshots").string();
@@ -191,10 +176,6 @@ int main() {
     session.defaults.fullscreenPreviewRounding = "27";
     session.defaults.thumbnailMonitor = "DP-2";
     session.defaults.windowBackground = WindowBackground::FollowSystem;
-    session.defaults.recordTransparentFormat = "webm";
-    session.defaults.recordTransparentCodec = "auto";
-    session.defaults.recordSolidAlpha = true;
-    session.defaults.recordSaveDir = "$XDG_VIDEOS_DIR/Screenrecords";
     session.defaults.watermark = "activate-linux";
     session.defaults.watermarkPosition = WatermarkPosition::RightMiddle;
     session.defaults.watermarkWidth = "18%";
@@ -252,11 +233,6 @@ int main() {
     require(json.find("\"fullscreenPreviewRounding\":\"27\"") != std::string::npos, "fullscreen preview rounding json");
     require(json.find("\"thumbnailMonitor\":\"DP-2\"") != std::string::npos, "thumbnail monitor json");
     require(json.find("\"windowBackground\":\"follow-system\"") != std::string::npos, "window background json");
-    require(json.find("\"recordTransparentFormat\":\"webm\"") != std::string::npos, "transparent record format json");
-    require(json.find("\"recordCodec\":\"auto\"") != std::string::npos, "record codec default json");
-    require(json.find("\"recordTransparentCodec\":\"auto\"") != std::string::npos, "transparent record codec json");
-    require(json.find("\"recordSolidAlpha\":true") != std::string::npos, "solid alpha record json");
-    require(json.find("\"recordSaveDir\":\"$XDG_VIDEOS_DIR/Screenrecords\"") != std::string::npos, "record save dir json");
     require(json.find("\"watermark\":\"activate-linux\"") != std::string::npos, "watermark json");
     require(json.find("\"watermarkPosition\":\"right-middle\"") != std::string::npos, "watermark position json");
     require(json.find("\"watermarkWidth\":\"18%\"") != std::string::npos, "watermark width json");
@@ -405,11 +381,6 @@ int main() {
     }
 
     require(decoded->defaults.fushionMode, "decoded fushion mode");
-    require(decoded->defaults.recordTransparentFormat == "webm", "decoded transparent record format");
-    require(decoded->defaults.recordCodec == "auto", "decoded record codec default");
-    require(decoded->defaults.recordTransparentCodec == "auto", "decoded transparent record codec");
-    require(decoded->defaults.recordSolidAlpha, "decoded solid alpha record");
-    require(decoded->defaults.recordSaveDir == "$XDG_VIDEOS_DIR/Screenrecords", "decoded record save dir");
     require(decoded->cursorPosition.has_value() && decoded->cursorPosition->x == 120 && decoded->cursorPosition->y == 240, "decoded cursor position");
     require(decoded->monitors.size() == 1 && decoded->windows.size() == 1, "decoded object counts");
     require(decoded->monitors.front().focused, "decoded focused monitor");
@@ -547,88 +518,15 @@ int main() {
     RecordingRequest recording;
     recording.id = "recording-request";
     recording.defaults = session.defaults;
-    recording.defaults.recordFps = 60;
-    recording.defaults.recordWindowFpsLimit = 12;
-    recording.defaults.recordWindowRealBgFpsLimit = 8;
-    recording.defaults.recordGsrFlags = "-k h264 -q very_high";
-    recording.defaults.recordWindowBackend = RecordWindowBackend::GsrVisible;
-    recording.defaults.recordFilenameTemplate = "Recording-%Y.mp4";
-    recording.defaults.recordTransparentFormat = "mkv";
-    recording.defaults.recordTransparentCodec = "ffv1";
-    recording.defaults.recordMaxSeconds = 10;
-    recording.defaults.recordCountdownSeconds = 3;
     recording.mode = CaptureMode::Window;
     recording.targetGeometry = {.x = 10, .y = 20, .width = 640, .height = 480};
     recording.windowAddress = "0x1";
     const auto recordingJson = encodeRecordingRequestJson(recording);
-    require(recordingJson.find("\"recordFps\":60") != std::string::npos, "record fps json");
-    require(recordingJson.find("\"recordWindowFpsLimit\":12") != std::string::npos, "record window fps limit json");
-    require(recordingJson.find("\"recordWindowRealBgFpsLimit\":8") != std::string::npos, "record window real bg fps limit json");
-    require(recordingJson.find("\"recordGsrFlags\":\"-k h264 -q very_high\"") != std::string::npos, "record gsr flags json");
-    require(recordingJson.find("\"recordTransparentFormat\":\"mkv\"") != std::string::npos, "record transparent format json");
-    require(recordingJson.find("\"recordTransparentCodec\":\"ffv1\"") != std::string::npos, "record transparent codec json");
-    require(recordingJson.find("\"recordMaxSeconds\":10") != std::string::npos, "record max seconds json");
-    require(recordingJson.find("\"recordCountdownSeconds\":3") != std::string::npos, "record countdown seconds json");
-    require(recordingJson.find("\"recordWindowBackend\":\"gsr-visible\"") != std::string::npos, "record window backend json");
-    require(recordingJson.find("\"recordFilenameTemplate\":\"Recording-%Y.mp4\"") != std::string::npos, "record filename json");
+    require(recordingJson.find("\"recordFps\"") == std::string::npos, "record fields absent from request json");
     const auto decodedRecording = decodeRecordingRequestJson(recordingJson);
     require(decodedRecording.has_value(), "encoded recording request decodes");
     require(decodedRecording->mode == CaptureMode::Window, "decoded recording mode");
     require(decodedRecording->windowAddress == "0x1", "decoded recording window address");
-    require(decodedRecording->defaults.recordFps == 60, "decoded recording fps");
-    require(decodedRecording->defaults.recordWindowFpsLimit == 12, "decoded recording window fps limit");
-    require(decodedRecording->defaults.recordWindowRealBgFpsLimit == 8, "decoded recording window real bg fps limit");
-    require(decodedRecording->defaults.recordGsrFlags == "-k h264 -q very_high", "decoded recording gsr flags");
-    require(decodedRecording->defaults.recordTransparentFormat == "mkv", "decoded recording transparent format");
-    require(decodedRecording->defaults.recordTransparentCodec == "ffv1", "decoded recording transparent codec");
-    require(decodedRecording->defaults.recordMaxSeconds == 10, "decoded recording max seconds");
-    require(decodedRecording->defaults.recordCountdownSeconds == 3, "decoded recording countdown seconds");
-    require(decodedRecording->defaults.recordWindowBackend == RecordWindowBackend::GsrVisible, "decoded recording window backend");
-    require(CaptureDefaults{}.recordAudio == RecordAudio::Off, "sound defaults off");
-    require(CaptureDefaults{}.recordAudioOutput == "auto", "sound source defaults auto");
-    require(CaptureDefaults{}.recordAudioEchoCancellation == -1 && CaptureDefaults{}.recordAudioEchoBackend == "cpu", "AEC defaults automatic CPU");
-    for (auto policy : {-1, 0, 1}) for (const auto* backend : {"cpu", "npu"}) {
-        recording.defaults.recordAudioEchoCancellation = policy;
-        recording.defaults.recordAudioEchoBackend = backend;
-        const auto decoded = decodeRecordingRequestJson(encodeRecordingRequestJson(recording));
-        require(decoded && decoded->defaults.recordAudioEchoCancellation == policy && decoded->defaults.recordAudioEchoBackend == backend, "AEC policy/backend roundtrip");
-    }
-    auto invalidAec = nlohmann::json::parse(encodeRecordingRequestJson(recording));
-    invalidAec["defaults"]["recordAudioEchoBackend"] = "gpu";
-    require(!decodeRecordingRequestJson(invalidAec.dump()), "AEC rejects implicit GPU backend");
-    invalidAec["defaults"]["recordAudioEchoBackend"] = "cpu";
-    invalidAec["defaults"]["recordAudioEchoCancellation"] = 2;
-    require(!decodeRecordingRequestJson(invalidAec.dump()), "AEC rejects invalid policy");
-    recording.defaults.recordAudioEchoBackend = "cpu";
-    require(audio::resolveOutput("auto", CaptureMode::Fullscreen, "0x123") == "default", "fullscreen auto source");
-    require(audio::resolveOutput("auto", CaptureMode::Region, "0x123") == "default", "region auto source");
-    require(audio::resolveOutput("auto", CaptureMode::Window, "0x123") == "window:0x123", "window auto source");
-    require(audio::resolveOutput("auto", CaptureMode::Window, "") == "window:", "unselected window never captures desktop");
-    require(audio::resolveOutput("window:0x456", CaptureMode::Region, "0x123") == "window:0x456", "explicit window overrides auto target");
-    require(audio::resolveOutput("default", CaptureMode::Window, "0x123") == "default", "explicit default overrides window auto");
-    for (auto mode : {RecordAudio::Off, RecordAudio::System, RecordAudio::Microphone, RecordAudio::Mix}) {
-        recording.defaults.recordAudio = mode;
-        recording.defaults.recordAudioEchoCancellation = mode != RecordAudio::Off;
-        recording.defaults.recordAudioMix = "manual";
-        recording.defaults.recordAudioSystemGain = -6;
-        recording.defaults.recordAudioMicGain = 12;
-        recording.defaults.recordAudioOutput = "alsa_output.test.stereo";
-        recording.defaults.recordAudioInput = "mic name with spaces";
-        const auto decoded = decodeRecordingRequestJson(encodeRecordingRequestJson(recording));
-        require(decoded && decoded->defaults.recordAudio == mode, "sound mode roundtrip");
-        require(decoded->defaults.recordAudioEchoCancellation == recording.defaults.recordAudioEchoCancellation, "echo cancellation roundtrip");
-        require(decoded->defaults.recordAudioMix == "manual" && decoded->defaults.recordAudioSystemGain == -6 && decoded->defaults.recordAudioMicGain == 12, "mix settings roundtrip");
-        require(decoded->defaults.recordAudioOutput == recording.defaults.recordAudioOutput, "output device roundtrip");
-        require(decoded->defaults.recordAudioInput == recording.defaults.recordAudioInput, "input device roundtrip");
-    }
-    auto legacySound = nlohmann::json::parse(encodeRecordingRequestJson(recording));
-    for (const auto* key : {"recordAudio", "recordAudioOutput", "recordAudioInput"}) legacySound["defaults"].erase(key);
-    auto legacySoundDecoded = decodeRecordingRequestJson(legacySound.dump());
-    require(legacySoundDecoded && legacySoundDecoded->defaults.recordAudio == RecordAudio::Off && legacySoundDecoded->defaults.recordAudioInput == "default", "legacy requests remain silent");
-    legacySound["defaults"]["recordAudio"] = "invalid";
-    require(!decodeRecordingRequestJson(legacySound.dump()), "invalid sound mode rejected");
-    legacySound["defaults"]["recordAudio"] = 12;
-    require(!decodeRecordingRequestJson(legacySound.dump()), "non-string sound mode rejected");
     require(!decodeRecordingRequestJson("{}").has_value(), "missing recording request fields rejected");
 
     require(!decodeSessionJson("{not json").has_value(), "malformed json is rejected");

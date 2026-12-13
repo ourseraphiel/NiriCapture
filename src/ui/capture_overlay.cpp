@@ -6,9 +6,7 @@
 #include <QVariantAnimation>
 #include "ui/material_icon.hpp"
 #include <QScrollArea>
-#include <QSlider>
 #include <QCheckBox>
-#include "ui/audio_meter.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,14 +21,12 @@
 #include "ui/color_mix.hpp"
 #include "ui/overlay_paint.hpp"
 #include "ui/remembered_settings.hpp"
-#include "audio/aec_policy.hpp"
 #include "ui/result_thumbnail.hpp"
 #include "ui/annotation_editor.hpp"
 #include "ui/i18n.hpp"
 #include "ui/screenshot_notification.hpp"
 #include "ui/watermark.hpp"
 #include "shared/protocol.hpp"
-#include "shared/audio_source.hpp"
 
 #include <LayerShellQt/Window>
 
@@ -136,23 +132,6 @@ class InlineSelect final : public QWidget {
     std::function<void()> m_onChanged;
 };
 
-class PillToggle final : public QAbstractButton {
-  public:
-    PillToggle(std::string_view icon, const QString& text, QWidget* parent = nullptr);
-    QSize sizeHint() const override;
-
-  protected:
-    void paintEvent(QPaintEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-    void leaveEvent(QEvent* event) override;
-
-  private:
-    std::string_view  m_iconName;
-    QVariantAnimation m_knob;
-    double            m_position = 0.0;
-    bool              m_hover = false;
-};
-
 namespace {
 
 InlineSelect* g_openSelect = nullptr;
@@ -171,7 +150,6 @@ constexpr qint64 kMaxSessionJsonBytes = 8LL * 1024LL * 1024LL;
 constexpr int kMaxLogicalCoordinate = 1'000'000;
 constexpr int kMaxSessionMonitors = 64;
 constexpr int kMaxSessionWindows = 512;
-constexpr int kMaxRecordCountdownSeconds = 60;
 constexpr int kThumbnailPreviewMaxWidth = 720;
 constexpr int kThumbnailPreviewMaxHeight = 480;
 
@@ -189,314 +167,6 @@ struct TransparentAutoChoice {
 
 QString qString(const std::string& value) {
     return QString::fromStdString(value);
-}
-
-QString normalizedChoice(QString value) {
-    value = value.trimmed().toLower();
-    value.replace(QLatin1Char('_'), QLatin1Char('-'));
-    value.replace(QLatin1Char('.'), QLatin1Char('-'));
-    return value;
-}
-
-QString normalizedRecordFormat(QString value) {
-    return qString(hyprcapture::normalizeRecordFormat(value.toStdString()));
-}
-
-bool isImageAnimationRecordFormat(const QString& format) {
-    return hyprcapture::recordFormatIsImageAnimation(format.toStdString());
-}
-
-QString recordFormatFromTemplate(const std::string& filenameTemplate) {
-    const QString suffix = QFileInfo(qString(filenameTemplate)).suffix().toLower();
-    if (suffix == "webm" || suffix == "mkv" || suffix == "mp4" || suffix == "mov" || suffix == "gif" || suffix == "apng" || suffix == "webp")
-        return suffix;
-    return QStringLiteral("mp4");
-}
-
-QStringList animationDurationChoices() {
-    return QStringList{"3s", "5s", "10s", "15s", "30s"};
-}
-
-int animationDurationSeconds(QString value) {
-    value = value.trimmed().toLower();
-    if (value.endsWith(QLatin1Char('s')))
-        value.chop(1);
-    bool ok = false;
-    const int seconds = value.toInt(&ok);
-    if (ok && (seconds == 3 || seconds == 5 || seconds == 10 || seconds == 15 || seconds == 30))
-        return seconds;
-    return 5;
-}
-
-QString animationDurationChoice(std::int64_t seconds) {
-    return QStringLiteral("%1s").arg(animationDurationSeconds(QString::number(seconds)));
-}
-
-QString defaultRecordFormat(const hyprcapture::CaptureDefaults& defaults) {
-    const QString configured = normalizedRecordFormat(qString(defaults.recordFormat));
-    if (!configured.isEmpty())
-        return configured;
-    return recordFormatFromTemplate(defaults.recordFilenameTemplate);
-}
-
-bool solidAlphaBackground(hyprcapture::WindowBackground background) {
-    return background == hyprcapture::WindowBackground::White || background == hyprcapture::WindowBackground::Black ||
-        background == hyprcapture::WindowBackground::FollowSystem;
-}
-
-bool solidAlphaRecordingRequested(const hyprcapture::CaptureDefaults& defaults, hyprcapture::WindowBackground background) {
-    return defaults.recordSolidAlpha && solidAlphaBackground(background);
-}
-
-bool alphaRecordingRequested(const hyprcapture::CaptureDefaults& defaults, hyprcapture::WindowBackground background) {
-    return background == hyprcapture::WindowBackground::Transparent || solidAlphaRecordingRequested(defaults, background);
-}
-
-bool transparencyRequired(hyprcapture::WindowBackground background) {
-    return background == hyprcapture::WindowBackground::Transparent;
-}
-
-QString defaultRecordFormatForBackground(const hyprcapture::CaptureDefaults& defaults, hyprcapture::WindowBackground background) {
-    if (transparencyRequired(background))
-        return normalizedRecordFormat(qString(defaults.recordTransparentFormat));
-    return defaultRecordFormat(defaults);
-}
-
-QStringList recordFpsChoices(const hyprcapture::CaptureDefaults& defaults) {
-    QStringList choices;
-    const QStringList tokens = qString(defaults.recordFpsOptions).split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
-    for (const QString& token : tokens) {
-        bool ok = false;
-        const int fps = token.toInt(&ok);
-        if (!ok || fps < 1 || fps > 240)
-            continue;
-        const QString value = QString::number(fps);
-        if (!choices.contains(value))
-            choices.push_back(value);
-    }
-
-    const QString current = QString::number(std::clamp<std::int64_t>(defaults.recordFps, 1, 240));
-    if (!choices.contains(current))
-        choices.push_back(current);
-    if (choices.isEmpty())
-        choices = QStringList{"15", "24", "30", "60"};
-    return choices;
-}
-
-QString codecChoiceFromConfig(const std::string& codec) {
-    const QString value = normalizedChoice(qString(codec));
-    if (value == "libx264" || value == "h264" || value == "h264-vaapi" || value == "h264-nvenc")
-        return QStringLiteral("h264");
-    if (value == "libx265" || value == "h265" || value == "hevc" || value == "hevc-vaapi" || value == "h265-vaapi" ||
-        value == "hevc-nvenc" || value == "h265-nvenc")
-        return QStringLiteral("h265");
-    if (value == "libsvtav1" || value == "libaom-av1" || value == "librav1e" || value == "av1" || value == "av1-vaapi" ||
-        value == "av1-nvenc")
-        return QStringLiteral("av1");
-    if (value == "libvpx-vp9" || value == "vp9" || value == "vp9-vaapi")
-        return QStringLiteral("vp9");
-    if (value == "ffv1")
-        return QStringLiteral("ffv1");
-    return QStringLiteral("auto");
-}
-
-QString defaultRecordCodecForBackground(const hyprcapture::CaptureDefaults& defaults, hyprcapture::WindowBackground background) {
-    if (transparencyRequired(background))
-        return codecChoiceFromConfig(defaults.recordTransparentCodec);
-    return codecChoiceFromConfig(defaults.recordCodec);
-}
-
-QString codecConfigFromChoice(const QString& choice) {
-    const QString value = normalizedChoice(choice);
-    if (value == "h264")
-        return QStringLiteral("h264");
-    if (value == "h265")
-        return QStringLiteral("h265");
-    if (value == "av1")
-        return QStringLiteral("av1");
-    if (value == "vp9")
-        return QStringLiteral("vp9");
-    if (value == "ffv1")
-        return QStringLiteral("ffv1");
-    return QStringLiteral("auto");
-}
-
-QString firstWritableRenderDevice() {
-    for (int minor = 128; minor <= 143; ++minor) {
-        const QString path = QStringLiteral("/dev/dri/renderD%1").arg(minor);
-        const QFileInfo info(path);
-        if (info.exists() && info.isReadable() && info.isWritable())
-            return path;
-    }
-    return {};
-}
-
-QByteArray alphaProbeFrame() {
-    QByteArray frame;
-    frame.resize(16 * 16 * 4);
-    for (int y = 0; y < 16; ++y) {
-        for (int x = 0; x < 16; ++x) {
-            const qsizetype i = static_cast<qsizetype>(y * 16 + x) * 4;
-            frame[i] = static_cast<char>(x < 8 ? 255 : 0);
-            frame[i + 1] = static_cast<char>(y < 8 ? 255 : 0);
-            frame[i + 2] = static_cast<char>(128);
-            frame[i + 3] = static_cast<char>((x + y) % 3 == 0 ? 0 : ((x + y) % 3 == 1 ? 128 : 255));
-        }
-    }
-    return frame;
-}
-
-bool runProbeProcess(const QString& program, const QStringList& args, QByteArray* stdoutData = nullptr) {
-    if (program.isEmpty())
-        return false;
-    QProcess process;
-    process.setProgram(program);
-    process.setArguments(args);
-    process.setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    process.start();
-    if (!process.waitForStarted(1000))
-        return false;
-    if (!process.waitForFinished(3000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return false;
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return false;
-    if (stdoutData)
-        *stdoutData = process.readAllStandardOutput();
-    return true;
-}
-
-bool decodedFrameHasAlpha(const QString& path) {
-    const QString ffmpeg = hyprcapture::ui::trustedSystemProgram(QStringLiteral("ffmpeg"));
-    QByteArray decoded;
-    if (!runProbeProcess(ffmpeg,
-                         QStringList{QStringLiteral("-hide_banner"),
-                                     QStringLiteral("-loglevel"),
-                                     QStringLiteral("error"),
-                                     QStringLiteral("-i"),
-                                     path,
-                                     QStringLiteral("-frames:v"),
-                                     QStringLiteral("1"),
-                                     QStringLiteral("-f"),
-                                     QStringLiteral("rawvideo"),
-                                     QStringLiteral("-pix_fmt"),
-                                     QStringLiteral("rgba"),
-                                     QStringLiteral("-")},
-                         &decoded))
-        return false;
-    if (decoded.size() < 16 * 16 * 4)
-        return false;
-    for (qsizetype i = 3; i < decoded.size(); i += 4) {
-        if (static_cast<unsigned char>(decoded[i]) < 250)
-            return true;
-    }
-    return false;
-}
-
-bool webmHasAlphaMode(const QString& path) {
-    const QString ffprobe = hyprcapture::ui::trustedSystemProgram(QStringLiteral("ffprobe"));
-    QByteArray output;
-    if (!runProbeProcess(ffprobe,
-                         QStringList{QStringLiteral("-hide_banner"),
-                                     QStringLiteral("-loglevel"),
-                                     QStringLiteral("error"),
-                                     QStringLiteral("-show_entries"),
-                                     QStringLiteral("stream_tags=alpha_mode"),
-                                     QStringLiteral("-of"),
-                                     QStringLiteral("default=nw=1:nk=1"),
-                                     path},
-                         &output))
-        return false;
-    return QString::fromUtf8(output).trimmed() == QStringLiteral("1");
-}
-
-bool alphaProbeSucceeded(const QString& format, const QString& codecChoice) {
-    const QString normalizedFormat = normalizedRecordFormat(format);
-    const QString normalizedCodec = normalizedChoice(codecChoice);
-    static std::map<QString, bool> cache;
-    const QString key = normalizedFormat + QLatin1Char('|') + normalizedCodec;
-    if (const auto it = cache.find(key); it != cache.end())
-        return it->second;
-
-    const QString ffmpeg = hyprcapture::ui::trustedSystemProgram(QStringLiteral("ffmpeg"));
-    QTemporaryDir dir;
-    if (ffmpeg.isEmpty() || !dir.isValid()) {
-        cache[key] = false;
-        return false;
-    }
-
-    const QString inputPath = dir.filePath(QStringLiteral("input.rgba"));
-    QFile input(inputPath);
-    if (!input.open(QIODevice::WriteOnly) || input.write(alphaProbeFrame()) != 16 * 16 * 4) {
-        cache[key] = false;
-        return false;
-    }
-    input.close();
-
-    const QString outputPath = dir.filePath(QStringLiteral("output.") + normalizedFormat);
-    QStringList args{QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-y")};
-    if (normalizedCodec == "vp9-vaapi") {
-        const QString renderDevice = firstWritableRenderDevice();
-        if (renderDevice.isEmpty()) {
-            cache[key] = false;
-            return false;
-        }
-        args << QStringLiteral("-vaapi_device") << renderDevice;
-    }
-    args << QStringLiteral("-f") << QStringLiteral("rawvideo") << QStringLiteral("-pix_fmt") << QStringLiteral("rgba") << QStringLiteral("-video_size")
-         << QStringLiteral("16x16") << QStringLiteral("-framerate") << QStringLiteral("1") << QStringLiteral("-i") << inputPath << QStringLiteral("-frames:v")
-         << QStringLiteral("1") << QStringLiteral("-an");
-
-    if (normalizedCodec == "vp9-vaapi") {
-        args << QStringLiteral("-vf") << QStringLiteral("format=rgba,hwupload,scale_vaapi=format=nv12") << QStringLiteral("-c:v")
-             << QStringLiteral("vp9_vaapi") << QStringLiteral("-qp") << QStringLiteral("23") << QStringLiteral("-quality") << QStringLiteral("7");
-    } else if (normalizedCodec == "vp9") {
-        args << QStringLiteral("-c:v") << QStringLiteral("libvpx-vp9") << QStringLiteral("-pix_fmt") << QStringLiteral("yuva420p")
-             << QStringLiteral("-deadline") << QStringLiteral("realtime") << QStringLiteral("-cpu-used") << QStringLiteral("8") << QStringLiteral("-b:v")
-             << QStringLiteral("0") << QStringLiteral("-crf") << QStringLiteral("32");
-    } else if (normalizedCodec == "ffv1") {
-        args << QStringLiteral("-c:v") << QStringLiteral("ffv1") << QStringLiteral("-level") << QStringLiteral("3") << QStringLiteral("-pix_fmt")
-             << QStringLiteral("rgba");
-    } else {
-        cache[key] = false;
-        return false;
-    }
-    args << outputPath;
-
-    const bool encoded = runProbeProcess(ffmpeg, args);
-    const bool preservesAlpha = encoded && (normalizedFormat == "webm" ? webmHasAlphaMode(outputPath) : decodedFrameHasAlpha(outputPath));
-    cache[key] = preservesAlpha;
-    return preservesAlpha;
-}
-
-TransparentAutoChoice transparentAutoChoiceForFormat(QString format) {
-    format = normalizedRecordFormat(format);
-    if (format == "webm") {
-        for (const QString& codec : QStringList{QStringLiteral("vp9-vaapi")}) {
-            if (alphaProbeSucceeded(format, codec))
-                return {.format = format, .codec = codec};
-        }
-        const QString fallback = alphaProbeSucceeded(format, QStringLiteral("vp9")) ? QStringLiteral("vp9") : QStringLiteral("auto");
-        return {.format = format, .codec = fallback, .warning = QStringLiteral("no hardware alpha encoder detected; using CPU vp9")};
-    }
-    if (format == "mkv") {
-        const QString fallback = alphaProbeSucceeded(format, QStringLiteral("ffv1")) ? QStringLiteral("ffv1") : QStringLiteral("auto");
-        return {.format = format, .codec = fallback, .warning = QStringLiteral("no hardware alpha encoder detected; using CPU ffv1")};
-    }
-    return {.format = format, .codec = QStringLiteral("auto")};
-}
-
-QString recordTemplateWithFormat(const std::string& filenameTemplate, const QString& format) {
-    QString value = qString(filenameTemplate);
-    if (value.trimmed().isEmpty())
-        value = QStringLiteral("Recording-%Y-%m-%d-%H%M%S");
-    QFileInfo info(value);
-    const QString suffix = info.suffix();
-    if (!suffix.isEmpty())
-        value.chop(suffix.size() + 1);
-    return value + QLatin1Char('.') + normalizedRecordFormat(format);
 }
 
 using hyprcapture::ui::traceTiming;
@@ -534,23 +204,11 @@ bool writePrivateTextFile(const QString& path, const QByteArray& bytes) {
     return true;
 }
 
-DispatchCommandResult dispatchRecordingStart(const QString& requestPath) {
-    if (requestPath.isEmpty())
-        return {.success = false, .error = QStringLiteral("record request missing")};
-
-    // Recording dispatch went through the Hyprland plugin; unavailable here.
-    return {.success = false, .error = QStringLiteral("recording unavailable")};
-}
-
 DispatchCommandResult dispatchWindowCapture(const QString& requestPath) {
     if (requestPath.isEmpty())
         return {.success = false, .error = QStringLiteral("window capture request missing")};
 
     return {.success = false, .error = QStringLiteral("window capture unavailable")};
-}
-
-DispatchCommandResult dispatchRecordingStop() {
-    return {.success = false, .error = QStringLiteral("recording unavailable")};
 }
 
 void cleanupArtifactFiles(const QStringList& paths) {
@@ -770,21 +428,10 @@ QString toolbarStyleSheet(const QPalette& palette) {
                "QPushButton:checked { color: %3; background: %5; }"
                "QPushButton:pressed { color: %6; background: %7; }"
                "#dynamicRangeControl QPushButton:checked, #dynamicRangeControl QPushButton:pressed { color: %3; background: %8; }"
-               "QPushButton#aecRetest { background: %12; }"
-               "QPushButton#aecRetest:hover { background: %4; }"
-               "QPushButton#aecRetest:pressed { background: %7; }"
                "QPushButton#captureModeButton { padding: 4px 6px; background: transparent; border: none; outline: none; }"
                "QPushButton#captureModeButton:hover { background: transparent; }"
                "QPushButton#captureModeButton:checked { background: %8; border-radius: 7px; }"
                "QPushButton#captureModeButton:pressed { background: %8; border-radius: 7px; }"
-               "QPushButton#recordToggleButton { padding: 4px 6px; background: transparent; border: none; outline: none; }"
-               "QPushButton#recordToggleButton:hover { background: transparent; }"
-               "QPushButton#recordToggleButton:checked { background: %9; border-radius: 7px; }"
-               "QPushButton#recordToggleButton:pressed { background: %9; border-radius: 7px; }"
-               "QPushButton#recordActiveButton { padding: 4px 6px; background: transparent; border: none; outline: none; }"
-               "QPushButton#recordActiveButton:hover { background: transparent; }"
-               "QPushButton#recordActiveButton:checked { background: %10; border-radius: 7px; }"
-               "QPushButton#recordActiveButton:pressed { background: %11; border-radius: 7px; }"
                "QLabel { color: %3; }")
         .arg(cssRgba(window, 238),
              cssRgba(border, 150),
@@ -1204,83 +851,6 @@ void repairMissingWindowTail(QImage& image, const QRect& fullGeometry, const QRe
 
 } // namespace
 
-PillToggle::PillToggle(std::string_view icon, const QString& text, QWidget* parent) : QAbstractButton(parent), m_iconName(icon) {
-    setText(hyprcapture::ui::uiText(text));
-    setAccessibleName(this->text());
-    setCheckable(true);
-    setFocusPolicy(Qt::NoFocus);
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_knob.setDuration(160);
-    m_knob.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&m_knob, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        m_position = value.toDouble();
-        update();
-    });
-    connect(this, &QAbstractButton::toggled, this, [this](bool on) {
-        m_knob.stop();
-        if (!isVisible()) {
-            m_position = on ? 1.0 : 0.0;
-            return;
-        }
-        m_knob.setStartValue(m_position);
-        m_knob.setEndValue(on ? 1.0 : 0.0);
-        m_knob.start();
-    });
-}
-
-QSize PillToggle::sizeHint() const {
-    const auto metrics = fontMetrics();
-    return {10 + 16 + 6 + metrics.horizontalAdvance(text()) + 10 + 26 + 10, metrics.height() + 12};
-}
-
-void PillToggle::enterEvent(QEnterEvent* event) {
-    m_hover = true;
-    update();
-    QAbstractButton::enterEvent(event);
-}
-
-void PillToggle::leaveEvent(QEvent* event) {
-    m_hover = false;
-    update();
-    QAbstractButton::leaveEvent(event);
-}
-
-void PillToggle::paintEvent(QPaintEvent*) {
-    const auto  palette = QApplication::palette();
-    const QColor window = palette.color(QPalette::Window);
-    const QColor ink = palette.color(QPalette::WindowText);
-    const QColor highlight = palette.color(QPalette::Highlight);
-    const double on = std::clamp(m_position, 0.0, 1.0);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    if (m_hover || isDown()) {
-        QColor hover = mixedColor(palette.color(QPalette::Button), highlight, isDown() ? 0.32 : 0.16);
-        hover.setAlpha(isDown() ? 220 : 180);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(hover);
-        painter.drawRoundedRect(QRectF(rect()), 5, 5);
-    }
-
-    // The icon brightens with the switch so the state reads at a glance.
-    const QRect iconRect(10, (height() - 16) / 2, 16, 16);
-    painter.setOpacity(0.5 + 0.5 * on);
-    hyprcapture::ui::materialIcon(m_iconName, mixedColor(ink, highlight, 0.6 * on)).paint(&painter, iconRect);
-    painter.setOpacity(1.0);
-    painter.setPen(ink);
-    const QRect track(width() - 10 - 26, (height() - 14) / 2, 26, 14);
-    painter.drawText(QRect(iconRect.right() + 7, 0, track.left() - iconRect.right() - 17, height()), Qt::AlignVCenter | Qt::AlignLeft, text());
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(mixedColor(mixedColor(ink, window, 0.7), highlight, on));
-    painter.drawRoundedRect(QRectF(track), 7, 7);
-    const QRectF knob(track.left() + 2 + on * (track.width() - 14), track.top() + 2, 10, 10);
-    painter.setBrush(QColor(0, 0, 0, 45));
-    painter.drawEllipse(knob.translated(0, 0.6));
-    painter.setBrush(Qt::white);
-    painter.drawEllipse(knob);
-}
-
 InlineSelect::InlineSelect(QWidget* popupParent, QWidget* parent) : QWidget(parent), m_popupParent(popupParent) {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1460,8 +1030,8 @@ void InlineSelect::choose(const QString& text) {
         m_onChanged();
 }
 
-CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent)
-    : QMainWindow(parent), m_defaults(std::move(defaults)), m_mode(m_defaults.mode), m_quick(quick), m_record(record), m_recordActive(recordActive) {
+CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, QString sessionJson, QWidget* parent)
+    : QMainWindow(parent), m_defaults(std::move(defaults)), m_mode(m_defaults.mode), m_quick(quick) {
     QElapsedTimer constructorTimer;
     constructorTimer.start();
     QElapsedTimer parseTimer;
@@ -1471,13 +1041,10 @@ CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick
     if (!requestedLanguage.empty() && requestedLanguage != "auto" && requestedLanguage != "system")
         m_defaults.language = requestedLanguage;
     hyprcapture::ui::installUiTranslations(qString(m_defaults.language));
-    hyprcapture::ui::restoreAecPreferences(m_defaults);
-    if (!m_quick && !m_recordActive && hyprcapture::ui::restoreSettings(m_defaults)) {
+    if (!m_quick && hyprcapture::ui::restoreSettings(m_defaults)) {
         m_mode = m_defaults.mode;
-        m_recordFormatAuto = false;
-        m_recordCodecAuto = false;
     }
-    m_confirmBeforeCapture = m_defaults.confirmBeforeCapture && !m_defaults.inPlaceEditToolbar && !m_quick && !m_record && !m_recordActive;
+    m_confirmBeforeCapture = m_defaults.confirmBeforeCapture && !m_defaults.inPlaceEditToolbar && !m_quick;
     traceTiming(QStringLiteral("parse_session"), parseTimer.elapsed());
 
     QElapsedTimer preCaptureTimer;
@@ -1501,19 +1068,14 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_defaults(source.m_defaults),
       m_mode(source.m_mode),
       m_quick(source.m_quick),
-      m_record(source.m_record),
-      m_recordActive(source.m_recordActive),
       m_recordError(source.m_recordError),
       m_sessionDecoded(source.m_sessionDecoded),
       m_regionCaptureAvailable(source.m_regionCaptureAvailable),
-      m_recordingAvailable(source.m_recordingAvailable),
       m_scrollSessionVersion(source.m_scrollSessionVersion),
       m_confirmBeforeCapture(source.m_confirmBeforeCapture),
       m_overlayActive(active),
       m_cursorLogicalPosition(source.m_cursorLogicalPosition),
       m_hasCursorLogicalPosition(source.m_hasCursorLogicalPosition),
-      m_recordFormatAuto(source.m_recordFormatAuto),
-      m_recordCodecAuto(source.m_recordCodecAuto),
       m_desktopImage(source.m_desktopImage),
       m_desktopGeometry(source.m_desktopGeometry),
       m_sessionMonitorCount(source.m_sessionMonitorCount),
@@ -1567,26 +1129,12 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
 }
 
 void CaptureOverlay::saveRememberedSettings() {
-    if (!m_defaults.rememberSettings || m_quick || m_recordActive)
+    if (!m_defaults.rememberSettings || m_quick)
         return;
     auto snapshot = m_defaults;
     snapshot.mode = m_mode;
     snapshot.fullscreenScope = currentFullscreenScope();
     snapshot.windowBackground = currentWindowBackground();
-    snapshot.recordFps = currentRecordFps();
-    snapshot.recordMaxSeconds = currentRecordMaxSeconds();
-    snapshot.recordWindowBackend = currentRecordBackend();
-    if (m_record) {
-        if (currentRecordBackground() == hyprcapture::WindowBackground::Transparent) {
-            snapshot.recordTransparentFormat = currentRecordFormat().toStdString();
-            snapshot.recordTransparentCodec = currentRecordCodec().toStdString();
-        } else {
-            snapshot.recordFormat = currentRecordFormat().toStdString();
-            snapshot.recordCodec = currentRecordCodec().toStdString();
-        }
-    }
-    if (m_systemGain) snapshot.recordAudioSystemGain = m_systemGain->value();
-    if (m_micGain) snapshot.recordAudioMicGain = m_micGain->value();
     if (!hyprcapture::ui::saveSettings(snapshot))
         qWarning("HyprCapture: could not save remembered settings");
 }
@@ -1597,7 +1145,6 @@ CaptureOverlay::~CaptureOverlay() {
     // QProcess destruction may emit finished after the toolbar children are gone.
     for (auto* process : findChildren<QProcess*>())
         process->disconnect(this);
-    if (m_meterProcess) { m_meterProcess->disconnect(this); m_meterProcess->kill(); m_meterProcess->waitForFinished(1000); }
 }
 
 QScreen* CaptureOverlay::overlayScreen() const {
@@ -1646,48 +1193,13 @@ void CaptureOverlay::adoptInteractionState(const CaptureOverlay& source) {
     if (m_hdrButton) m_hdrButton->setChecked(m_defaults.screenshotFormat == "heic");
     if (m_editor) m_editor->setHdrEnabled(m_defaults.screenshotFormat == "heic");
     m_mode = source.m_mode;
-    m_record = source.m_record;
     m_recordError = source.m_recordError;
-    m_recordFormatAuto = source.m_recordFormatAuto;
-    m_recordCodecAuto = source.m_recordCodecAuto;
-    m_defaults.recordAudioEchoCancellation = source.m_defaults.recordAudioEchoCancellation;
-    m_defaults.recordAudioEchoBackend = source.m_defaults.recordAudioEchoBackend;
-    if (m_echoCancellation) m_echoCancellation->setCurrentText(QString::number(m_defaults.recordAudioEchoCancellation));
-    if (m_echoBackend) m_echoBackend->setCurrentText(qString(m_defaults.recordAudioEchoBackend));
-    m_defaults.recordAudioMix = source.m_defaults.recordAudioMix;
-    m_defaults.recordAudioSystemGain = source.m_defaults.recordAudioSystemGain;
-    m_defaults.recordAudioMicGain = source.m_defaults.recordAudioMicGain;
-    if (m_soundPreset) m_soundPreset->setCurrentText(qString(m_defaults.recordAudioMix));
-    if (m_systemGain) m_systemGain->setValue(m_defaults.recordAudioSystemGain);
-    if (m_micGain) m_micGain->setValue(m_defaults.recordAudioMicGain);
-    m_defaults.recordAudio = source.m_defaults.recordAudio;
-    m_defaults.recordAudioOutput = source.m_defaults.recordAudioOutput;
-    m_defaults.recordAudioInput = source.m_defaults.recordAudioInput;
-    if (m_soundMode) m_soundMode->setCurrentText(qString(hyprcapture::toString(m_defaults.recordAudio)));
-    if (m_soundOutput) m_soundOutput->setCurrentText(qString(m_defaults.recordAudioOutput));
-    if (m_soundInput) m_soundInput->setCurrentText(qString(m_defaults.recordAudioInput));
-
-    if (m_recordToggle)
-        m_recordToggle->setChecked(m_record);
     if (m_fullscreenScope)
         m_fullscreenScope->setCurrentText(qString(hyprcapture::toString(source.currentFullscreenScope())));
     if (m_windowBackground)
         m_windowBackground->setCurrentText(qString(hyprcapture::toString(source.currentWindowBackground())));
-    if (m_record && !m_recordActive)
-        ensureRecordControls();
-    if (m_recordFormat)
-        m_recordFormat->setCurrentText(source.currentRecordFormat());
-    if (m_recordCodec)
-        m_recordCodec->setCurrentText(source.currentRecordCodec());
-    if (m_recordFps)
-        m_recordFps->setCurrentText(QString::number(source.currentRecordFps()));
-    if (m_recordDuration)
-        m_recordDuration->setCurrentText(animationDurationChoice(source.currentRecordMaxSeconds()));
-    if (m_recordBackend)
-        m_recordBackend->setCurrentText(qString(hyprcapture::toString(source.currentRecordBackend())));
     clearPendingConfirm();
     updateToolbarControlsForMode();
-    updateRecordWarning();
     updateStatus();
 }
 
@@ -1712,7 +1224,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         m_hdrNativeWarmup = hyprcapture::ui::HdrBackdrop::prewarm();
     }
     m_regionCaptureAvailable = decoded->regionCaptureAvailable;
-    m_recordingAvailable = decoded->recordingAvailable;
     m_scrollSessionVersion = decoded->scrollSessionVersion;
     m_defaults = decoded->defaults;
     m_mode = m_defaults.mode;
@@ -2067,52 +1578,11 @@ void CaptureOverlay::buildToolbar() {
     m_windowBackground->addItems(QStringList{"follow-system", "white", "black", "real", "transparent"});
     m_windowBackground->setCurrentText(qString(hyprcapture::toString(m_defaults.windowBackground)));
     m_windowBackground->setOnChanged([this] {
-        if (m_record)
-            applyRecordDefaultsForCurrentBackground();
-        updateRecordWarning();
         if (m_editing)
             refreshInPlaceImage();
         updateStatus();
     });
     layout->addWidget(m_windowBackground);
-
-
-
-    m_recordToggle = new QPushButton(m_toolbar);
-    m_recordToggle->setObjectName(m_recordActive ? "recordActiveButton" : "recordToggleButton");
-    m_recordToggle->setFlat(true);
-    m_recordToggle->setFocusPolicy(Qt::NoFocus);
-    m_recordToggle->setIcon(toolbarIcon("radio_button_checked"));
-    m_recordToggle->setIconSize(QSize(kModeIconSize, kModeIconSize));
-    m_recordToggle->setFixedSize(36, 32);
-    m_recordToggle->setToolTip(hyprcapture::ui::uiText(m_recordActive ? "Stop recording" : "Record"));
-    m_recordToggle->setAccessibleName(hyprcapture::ui::uiText(m_recordActive ? "Stop recording" : "Record"));
-    m_recordToggle->setCheckable(true);
-    m_recordToggle->setChecked(m_record || m_recordActive);
-    layout->addWidget(m_recordToggle);
-    connect(m_recordToggle, &QPushButton::clicked, this, [this] {
-        if (m_recordActive) {
-            m_recordToggle->setChecked(true);
-            if (stopRecording()) {
-                emit finishingStarted();
-                fadeOutThen([this] {
-                    qApp->quit();
-                });
-            }
-            return;
-        }
-
-        m_recordError.clear();
-        if (m_editing)
-            leaveInPlaceEdit();
-        m_record = m_recordToggle->isChecked();
-        updateToolbarControlsForMode();
-        if (m_record)
-            applyRecordDefaultsForCurrentBackground();
-        updateRecordOptionsVisibility();
-        updateStatus();
-        update();
-    });
 
     auto* cancel = new QPushButton(m_toolbar);
     cancel->setObjectName("captureCancel");
@@ -2141,209 +1611,9 @@ void CaptureOverlay::buildToolbar() {
     m_status->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     layout->addWidget(m_status);
 
-    if (m_record && !m_recordActive)
-        applyRecordDefaultsForCurrentBackground();
     updateToolbarControlsForMode();
-    updateRecordOptionsVisibility();
-    updateRecordWarning();
     updateStatus();
     relayoutToolbar();
-}
-
-void CaptureOverlay::ensureRecordControls() {
-    if (m_recordOptions)
-        return;
-    auto* rootLayout = qobject_cast<QVBoxLayout*>(m_toolbar->layout());
-    m_recordOptions = new QWidget(m_toolbar);
-    auto* recordLayout = new QHBoxLayout(m_recordOptions);
-    recordLayout->setContentsMargins(0, 0, 0, 0);
-    recordLayout->setSpacing(5);
-
-    const auto onRecordOptionChanged = [this] {
-        m_recordError.clear();
-        updateRecordOptionsVisibility();
-        updateStatus();
-    };
-
-    m_recordCodec = new InlineSelect(this, m_recordOptions);
-    m_recordCodec->setPrefix("Codec");
-    m_recordCodec->addItems(QStringList{"auto", "h264", "h265", "av1", "vp9", "ffv1"});
-    m_recordCodec->setCurrentText(defaultRecordCodecForBackground(m_defaults, currentRecordBackground()));
-    m_recordCodec->setOnChanged([this, onRecordOptionChanged] {
-        m_recordCodecAuto = false;
-        onRecordOptionChanged();
-    });
-    recordLayout->addWidget(m_recordCodec);
-
-    m_recordFormat = new InlineSelect(this, m_recordOptions);
-    m_recordFormat->setObjectName("recordFormat");
-    m_recordFormat->setPrefix("Format");
-    m_recordFormat->addItems(QStringList{"mp4", "mov", "webm", "mkv", "gif", "apng", "webp"});
-    m_recordFormat->setCurrentText(defaultRecordFormatForBackground(m_defaults, currentRecordBackground()));
-    m_recordFormat->setOnChanged([this, onRecordOptionChanged] {
-        m_recordFormatAuto = false;
-        if (isImageAnimationRecordFormat(currentRecordFormat())) {
-            if (m_recordDuration)
-                m_recordDuration->setCurrentText(animationDurationChoice(currentRecordMaxSeconds()));
-        } else if (currentRecordAlphaRequested() && m_recordCodec) {
-            const QString format = currentRecordFormat();
-            if (format == "webm" || format == "mkv") {
-                m_recordCodec->setCurrentText(transparentAutoChoiceForFormat(format).codec);
-                m_recordCodecAuto = true;
-            }
-        }
-        onRecordOptionChanged();
-    });
-    recordLayout->addWidget(m_recordFormat);
-
-    m_recordFps = new InlineSelect(this, m_recordOptions);
-    m_recordFps->setPrefix("FPS");
-    m_recordFps->addItems(recordFpsChoices(m_defaults));
-    m_recordFps->setCurrentText(QString::number(std::clamp<std::int64_t>(m_defaults.recordFps, 1, 240)));
-    m_recordFps->setOnChanged(onRecordOptionChanged);
-    recordLayout->addWidget(m_recordFps);
-
-    m_recordDuration = new InlineSelect(this, m_recordOptions);
-    m_recordDuration->setPrefix("Duration");
-    m_recordDuration->addItems(animationDurationChoices());
-    m_recordDuration->setCurrentText(animationDurationChoice(m_defaults.recordMaxSeconds));
-    m_recordDuration->setOnChanged(onRecordOptionChanged);
-    recordLayout->addWidget(m_recordDuration);
-
-    m_recordBackend = new InlineSelect(this, m_recordOptions);
-    m_recordBackend->setPrefix("Backend");
-    m_recordBackend->addItems(QStringList{"auto", "compositor", "gsr-visible"});
-    m_recordBackend->setCurrentText(qString(hyprcapture::toString(m_defaults.recordWindowBackend)));
-    m_recordBackend->setOnChanged(onRecordOptionChanged);
-    recordLayout->addWidget(m_recordBackend);
-
-    m_recordCursor = new PillToggle("pointer", "Cursor", m_recordOptions);
-    m_recordCursor->setObjectName("recordCursor");
-    m_recordCursor->setToolTip(hyprcapture::ui::uiText("Show the mouse pointer in this recording"));
-    m_recordCursor->setChecked(m_defaults.includeCursor);
-    recordLayout->addWidget(m_recordCursor);
-
-    rootLayout->addWidget(m_recordOptions, 0, Qt::AlignHCenter);
-
-    m_soundOptions = new QWidget(m_toolbar);
-    m_soundOptions->setObjectName("soundOptions");
-    auto* soundLayout = new QHBoxLayout(m_soundOptions);
-    soundLayout->setContentsMargins(0, 0, 0, 0);
-    soundLayout->setSpacing(5);
-    m_soundMode = new InlineSelect(this, m_soundOptions);
-    m_soundMode->setObjectName("soundMode");
-    m_soundMode->setPrefix("Sound");
-    m_soundMode->addItems({"off", "system", "microphone", "mix"});
-    m_soundMode->setLabels({{"off", "Off"}, {"system", "System"}, {"microphone", "Microphone"}, {"mix", "Mix"}});
-    m_soundMode->setCurrentText(qString(hyprcapture::toString(m_defaults.recordAudio)));
-    m_soundMode->setOnChanged([this, onRecordOptionChanged] {
-        m_defaults.recordAudio = hyprcapture::parseRecordAudio(m_soundMode->currentText().toStdString());
-        onRecordOptionChanged();
-    });
-    soundLayout->addWidget(m_soundMode);
-    m_soundOutput = new InlineSelect(this, m_soundOptions);
-    m_soundOutput->setObjectName("soundOutput");
-    m_soundInput = new InlineSelect(this, m_soundOptions);
-    m_soundInput->setObjectName("soundInput");
-    m_soundOutput->setPrefix("Source");
-    m_soundInput->setPrefix("Mic");
-    for (auto* select : {m_soundOutput, m_soundInput}) {
-        select->setCompactWidth(210);
-        select->addItems({"default"});
-        select->setLabels({{"default", "System default"}});
-        select->setOnOpening([this] { refreshSoundDevices(); });
-        soundLayout->addWidget(select);
-    }
-    m_soundOutput->addItems({"auto", "default"});
-    m_soundOutput->setLabels({{"auto", "Auto"}, {"default", "System default"}});
-    m_soundOutput->setCurrentText(qString(m_defaults.recordAudioOutput));
-    m_soundInput->setCurrentText(qString(m_defaults.recordAudioInput));
-    m_soundOutput->setOnChanged([this, onRecordOptionChanged] {
-        m_defaults.recordAudioOutput = m_soundOutput->currentText().toStdString(); onRecordOptionChanged();
-    });
-    m_soundInput->setOnChanged([this, onRecordOptionChanged] {
-        m_defaults.recordAudioInput = m_soundInput->currentText().toStdString(); onRecordOptionChanged();
-    });
-    m_soundPreset = new InlineSelect(this, m_soundOptions);
-    m_soundPreset->setObjectName("soundPreset");
-    m_soundPreset->addItems({"manual", "auto-balance", "voice-priority"});
-    m_soundPreset->setLabels({{"manual", "Manual"}, {"auto-balance", "Auto balance"}, {"voice-priority", "Voice priority"}});
-    m_soundPreset->setCurrentText(qString(m_defaults.recordAudioMix));
-    m_soundPreset->setOnChanged([this, onRecordOptionChanged] {
-        m_defaults.recordAudioMix = m_soundPreset->currentText().toStdString(); onRecordOptionChanged();
-    });
-    soundLayout->addWidget(m_soundPreset);
-    rootLayout->addWidget(m_soundOptions);
-    m_aecOptions = new QWidget(m_toolbar);
-    m_aecOptions->setObjectName("aecOptions");
-    auto* aecLayout = new QHBoxLayout(m_aecOptions);
-    aecLayout->setContentsMargins(0,0,0,0); aecLayout->setSpacing(4);
-    aecLayout->addStretch();
-    m_echoCancellation = new InlineSelect(this, m_aecOptions);
-    m_echoCancellation->setObjectName("echoCancellation");
-    m_echoCancellation->setPrefix("AEC"); m_echoCancellation->setCompactWidth(110);
-    m_echoCancellation->addItems({"-1","1","0"});
-    m_echoCancellation->setLabels({{"-1","Auto"},{"1","Always on"},{"0","Always off"}});
-    m_echoCancellation->setCurrentText(QString::number(m_defaults.recordAudioEchoCancellation));
-    m_echoCancellation->setOnChanged([this] {
-        m_defaults.recordAudioEchoCancellation = m_echoCancellation->currentText().toInt();
-        hyprcapture::ui::saveAecPreferences(m_defaults); refreshAecStatus(); updateSoundMeter();
-    });
-    aecLayout->addWidget(m_echoCancellation);
-    m_echoBackend = new InlineSelect(this,m_aecOptions);
-    m_echoBackend->setObjectName("echoBackend"); m_echoBackend->setCompactWidth(75);
-    m_echoBackend->addItems({"cpu","npu"});m_echoBackend->setLabels({{"cpu","CPU"},{"npu","NPU*"}});
-    m_echoBackend->setSelectionHint("NPU is experimental and must pass correctness and speed checks. No NVIDIA GPU fallback.");
-    m_echoBackend->setCurrentText(qString(m_defaults.recordAudioEchoBackend));
-    m_echoBackend->setOnChanged([this] {
-        m_defaults.recordAudioEchoBackend=m_echoBackend->currentText().toStdString();
-        hyprcapture::ui::saveAecPreferences(m_defaults);refreshAecStatus();updateSoundMeter();
-    });
-    aecLayout->addWidget(m_echoBackend);
-    m_aecTest = new QPushButton("Test now",m_aecOptions);m_aecTest->setObjectName("aecRetest");
-    m_aecTest->setToolTip("Download missing models and test AEC on this computer. This test does not record the microphone.");
-    connect(m_aecTest,&QPushButton::clicked,this,[this]{refreshAecStatus(true);});aecLayout->addWidget(m_aecTest);
-    m_aecStatus = new QLabel("AEC · checking",m_aecOptions);m_aecStatus->setObjectName("aecStatus");
-    m_aecStatus->setMinimumWidth(1);m_aecStatus->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
-    aecLayout->addWidget(m_aecStatus);
-    aecLayout->addStretch();
-    rootLayout->addWidget(m_aecOptions, 0, Qt::AlignHCenter);
-    QTimer::singleShot(0,this,[this]{refreshAecStatus();});
-    m_soundMixer = new QWidget(m_toolbar);
-    m_soundMixer->setObjectName("soundMixer");
-    auto* mixerLayout = new QHBoxLayout(m_soundMixer);
-    mixerLayout->setContentsMargins(0, 2, 0, 2); mixerLayout->setSpacing(14);
-    auto channel = [this, mixerLayout](const QString& name, QSlider*& slider, AudioMeter*& meter, std::int64_t& gain) {
-        auto* strip = new QWidget(m_soundMixer);
-        auto* layout = new QVBoxLayout(strip); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(2);
-        auto* label = new QLabel(strip);
-        slider = new QSlider(Qt::Horizontal, strip);
-        slider->setObjectName(name.toLower() + "Gain"); slider->setAccessibleName(name + " gain in dB");
-        slider->setRange(-61, 24); slider->setValue(gain); slider->setMinimumWidth(90);
-        meter = new AudioMeter(strip); meter->setObjectName(name.toLower() + "Meter"); meter->setGain(gain);
-        auto updateGain = [label, meter, name, &gain](int value) {
-            gain = value; meter->setGain(value);
-            label->setText(name + "   " + (value == -61 ? QString("Mute") : QString::number(value) + " dB"));
-        };
-        updateGain(gain); connect(slider, &QSlider::valueChanged, this, updateGain);
-        auto* title = new QHBoxLayout; title->setSpacing(4); title->addWidget(label); title->addStretch();
-        layout->addLayout(title); layout->addWidget(slider); layout->addWidget(meter);
-        mixerLayout->addWidget(strip, 1);
-    };
-    channel("Sound", m_systemGain, m_systemMeter, m_defaults.recordAudioSystemGain);
-    channel("Mic", m_micGain, m_micMeter, m_defaults.recordAudioMicGain);
-    rootLayout->addWidget(m_soundMixer, 0, Qt::AlignHCenter);
-    auto* meterLifecycle = new QTimer(this);
-    connect(meterLifecycle, &QTimer::timeout, this, &CaptureOverlay::updateSoundMeter);
-    meterLifecycle->start(100);
-    refreshSoundDevices();
-
-
-    m_recordWarning = new QLabel(m_toolbar);
-    m_recordWarning->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_recordWarning->setStyleSheet(QStringLiteral("color: rgba(242, 170, 55, 255); padding: 2px 4px;"));
-    rootLayout->addWidget(m_recordWarning);
-
 }
 
 double CaptureOverlay::overlayOpacity() const {
@@ -2447,17 +1717,6 @@ void CaptureOverlay::hideOptionPopups() {
         m_fullscreenScope->hidePopup();
     if (m_windowBackground)
         m_windowBackground->hidePopup();
-    for (auto* select : {m_soundMode, m_soundOutput, m_soundInput, m_soundPreset}) if (select) select->hidePopup();
-    if (m_recordCodec)
-        m_recordCodec->hidePopup();
-    if (m_recordFormat)
-        m_recordFormat->hidePopup();
-    if (m_recordFps)
-        m_recordFps->hidePopup();
-    if (m_recordDuration)
-        m_recordDuration->hidePopup();
-    if (m_recordBackend)
-        m_recordBackend->hidePopup();
 }
 
 bool CaptureOverlay::confirmBeforeCaptureEnabled() const {
@@ -2507,7 +1766,7 @@ void CaptureOverlay::beginPendingConfirm(hyprcapture::CaptureMode mode) {
     }
 
     m_mode = mode;
-    if(m_scrollSessionVersion>=1 && !m_record && !m_recordActive) { beginInPlaceEdit(); return; }
+    if(m_scrollSessionVersion>=1) { beginInPlaceEdit(); return; }
     m_pendingConfirm = true;
     m_confirmDragMode = ConfirmDragMode::None;
     m_dragging = false;
@@ -2665,15 +1924,13 @@ void CaptureOverlay::setMode(hyprcapture::CaptureMode mode) {
     clearPendingConfirm();
     m_fullscreenClientSelected = false;
     m_mode = mode;
-    if (m_record)
-        applyRecordDefaultsForCurrentBackground();
     updateToolbarControlsForMode();
     updateStatus();
     update();
 }
 
 void CaptureOverlay::updateToolbarControlsForMode() {
-    if (m_dynamicRangeControl) m_dynamicRangeControl->setVisible(m_defaults.showHdrControl && m_hasHdrScreen && !m_record && !m_recordActive);
+    if (m_dynamicRangeControl) m_dynamicRangeControl->setVisible(m_defaults.showHdrControl && m_hasHdrScreen);
     if (m_hdrButton) {
         m_hdrButton->setEnabled((!m_scrollResult || !m_scrollHdrOriginal.isNull()) && m_hasHdrScreen && hyprcapture::ui::hdrHeicAvailable());
         m_hdrButton->setToolTip(m_scrollResult && m_scrollHdrOriginal.isNull() ? tr("HDR frames are unavailable for this scrolling screenshot") : QString{});
@@ -2698,12 +1955,6 @@ void CaptureOverlay::updateToolbarControlsForMode() {
         m_windowBackground->setControlVisible(visible);
     }
 
-    if (m_recordToggle) {
-        const bool visible = !m_scrollResult && (m_recordingAvailable || m_recordActive);
-        m_recordToggle->setVisible(visible);
-        m_recordToggle->setFixedSize(visible ? QSize(36, 32) : QSize(0, 0));
-    }
-    updateRecordOptionsVisibility();
     updateConfirmButtonVisibility();
     relayoutToolbar();
 }
@@ -2726,389 +1977,6 @@ hyprcapture::WindowBackground CaptureOverlay::currentWindowBackground() const {
     if (!m_windowBackground)
         return m_defaults.windowBackground;
     return hyprcapture::parseWindowBackground(m_windowBackground->currentText().toStdString(), m_defaults.windowBackground);
-}
-
-hyprcapture::WindowBackground CaptureOverlay::currentRecordBackground() const {
-    if (m_mode != hyprcapture::CaptureMode::Window)
-        return hyprcapture::WindowBackground::FollowSystem;
-    return currentWindowBackground();
-}
-
-bool CaptureOverlay::currentRecordTransparencyRequired() const {
-    return m_mode == hyprcapture::CaptureMode::Window && transparencyRequired(currentWindowBackground());
-}
-
-bool CaptureOverlay::currentRecordAlphaRequested() const {
-    return m_mode == hyprcapture::CaptureMode::Window && alphaRecordingRequested(m_defaults, currentWindowBackground());
-}
-
-QString CaptureOverlay::currentRecordFormat() const {
-    if (!m_recordFormat)
-        return defaultRecordFormatForBackground(m_defaults, currentRecordBackground());
-    return normalizedRecordFormat(m_recordFormat->currentText());
-}
-
-QString CaptureOverlay::currentRecordCodec() const {
-    if (!m_recordCodec)
-        return defaultRecordCodecForBackground(m_defaults, currentRecordBackground());
-    return normalizedChoice(m_recordCodec->currentText());
-}
-
-int CaptureOverlay::currentRecordFps() const {
-    if (!m_recordFps)
-        return std::clamp<std::int64_t>(m_defaults.recordFps, 1, 240);
-    bool ok = false;
-    const int fps = m_recordFps->currentText().toInt(&ok);
-    return ok ? std::clamp(fps, 1, 240) : std::clamp<std::int64_t>(m_defaults.recordFps, 1, 240);
-}
-
-int CaptureOverlay::currentRecordMaxSeconds() const {
-    if (isImageAnimationRecordFormat(currentRecordFormat()))
-        return animationDurationSeconds(m_recordDuration ? m_recordDuration->currentText() : animationDurationChoice(m_defaults.recordMaxSeconds));
-    return std::clamp<std::int64_t>(m_defaults.recordMaxSeconds, 0, 24 * 60 * 60);
-}
-
-int CaptureOverlay::currentRecordCountdownSeconds() const {
-    return std::clamp<std::int64_t>(m_defaults.recordCountdownSeconds, 0, kMaxRecordCountdownSeconds);
-}
-
-hyprcapture::RecordWindowBackend CaptureOverlay::currentRecordBackend() const {
-    if (!m_recordBackend)
-        return m_defaults.recordWindowBackend;
-    return hyprcapture::parseRecordWindowBackend(m_recordBackend->currentText().toStdString(), m_defaults.recordWindowBackend);
-}
-
-void CaptureOverlay::applyRecordDefaultsForCurrentBackground() {
-    ensureRecordControls();
-    const auto background = currentRecordBackground();
-
-    if (background != hyprcapture::WindowBackground::Transparent) {
-        if (m_recordFormatAuto && m_recordFormat)
-            m_recordFormat->setCurrentText(defaultRecordFormatForBackground(m_defaults, background));
-        if (m_recordCodecAuto && m_recordCodec)
-            m_recordCodec->setCurrentText(defaultRecordCodecForBackground(m_defaults, background));
-        return;
-    }
-
-    const QString configuredFormat = defaultRecordFormatForBackground(m_defaults, background);
-    const QString configuredCodec = defaultRecordCodecForBackground(m_defaults, background);
-    const QString targetFormat = m_recordFormatAuto ? configuredFormat : currentRecordFormat();
-    if (configuredCodec == "auto") {
-        const auto choice = transparentAutoChoiceForFormat(targetFormat);
-        if (m_recordFormatAuto && m_recordFormat)
-            m_recordFormat->setCurrentText(choice.format);
-        if (m_recordCodecAuto && m_recordCodec)
-            m_recordCodec->setCurrentText(choice.codec);
-        return;
-    }
-
-    if (m_recordFormatAuto && m_recordFormat)
-        m_recordFormat->setCurrentText(configuredFormat);
-    if (m_recordCodecAuto && m_recordCodec)
-        m_recordCodec->setCurrentText(configuredCodec);
-}
-
-QString CaptureOverlay::recordOptionsConflict() const {
-    if (!m_record)
-        return {};
-
-    const bool alphaRequested = currentRecordTransparencyRequired();
-    const QString format = currentRecordFormat();
-    const QString codec = currentRecordCodec();
-    const bool imageAnimation = isImageAnimationRecordFormat(format);
-
-    if (imageAnimation)
-        return {};
-
-    if (alphaRequested && currentRecordBackend() == hyprcapture::RecordWindowBackend::GsrVisible)
-        return QStringLiteral("selected backend does not support transparency");
-    if (alphaRequested && format == "mp4")
-        return QStringLiteral("mp4 does not support transparency");
-    if (alphaRequested && format == "mov")
-        return QStringLiteral("mov alpha is not supported by this encoder");
-    if (format == "webm" && alphaRequested && codec != "auto" && codec != "vp9")
-        return QStringLiteral("webm transparency requires vp9");
-    if (format == "webm" && codec != "auto" && codec != "vp9" && codec != "av1")
-        return QStringLiteral("webm requires vp9 or av1");
-    if (format == "mkv" && alphaRequested && codec != "auto" && codec != "ffv1")
-        return QStringLiteral("mkv transparency requires ffv1");
-    if ((format == "mp4" || format == "mov") && (codec == "vp9" || codec == "ffv1"))
-        return format + QStringLiteral(" requires h264, h265, or av1");
-    return {};
-}
-
-QString CaptureOverlay::recordOptionsWarning() const {
-    if (!m_record)
-        return {};
-
-    const QString format = currentRecordFormat();
-    const QString codec = currentRecordCodec();
-    if (isImageAnimationRecordFormat(format)) {
-        if (format == "apng") {
-            if (currentRecordMaxSeconds() >= 10)
-                return QStringLiteral("apng recordings of 10s or longer can create very large files");
-            return QStringLiteral("apng records a 60 fps mkv intermediate before transcoding");
-        }
-        if (format == "gif" && currentRecordAlphaRequested())
-            return QStringLiteral("gif has limited transparency; using compositor readback for a fixed-duration animation");
-        return QStringLiteral("animation formats use compositor readback; keep area and fps modest");
-    }
-
-    if (!currentRecordAlphaRequested())
-        return {};
-
-    if (format == "webm" && (codec == "auto" || codec == "vp9")) {
-        if (!alphaProbeSucceeded(format, QStringLiteral("vp9-vaapi")))
-            return QStringLiteral("no hardware alpha encoder detected; using CPU vp9");
-    }
-    if (format == "mkv" && (codec == "auto" || codec == "ffv1"))
-        return QStringLiteral("no hardware alpha encoder detected; using CPU ffv1");
-    return {};
-}
-
-void CaptureOverlay::updateRecordWarning() {
-    if (!m_recordWarning)
-        return;
-
-    const QString conflict = recordOptionsConflict();
-    const QString warning = conflict.isEmpty() ? recordOptionsWarning() : QString{};
-    if (conflict.isEmpty() && warning.isEmpty()) {
-        m_recordWarning->clear();
-        m_recordWarning->hide();
-        m_recordWarning->setFixedSize(0, 0);
-        m_recordWarning->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-        relayoutToolbar();
-        return;
-    }
-
-    m_recordWarning->setText(QStringLiteral("⚠️: ") + (conflict.isEmpty() ? warning : conflict));
-    m_recordWarning->setVisible(true);
-    m_recordWarning->setMinimumSize(0, 0);
-    m_recordWarning->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    m_recordWarning->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_recordWarning->adjustSize();
-    relayoutToolbar();
-}
-
-void CaptureOverlay::refreshSoundDevices() {
-    if (m_soundDevicesLoading || !m_soundInput) return;
-    m_soundDevicesLoading = true;
-    auto* process = new QProcess(this);
-    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this, process](int code, QProcess::ExitStatus status) {
-        m_soundDevicesLoading = false;
-        const auto object = QJsonDocument::fromJson(process->readAllStandardOutput()).object();
-        if (code == 0 && status == QProcess::NormalExit) {
-            const auto fill = [](InlineSelect* select, const QJsonArray& devices, bool output) {
-                const auto current = select->currentText();
-                QStringList names{"default"};
-                std::map<QString, QString> labels{{"default", "System default"}};
-                if (output) { names.prepend("auto"); labels["auto"] = "Auto"; }
-                for (const auto& value : devices) {
-                    const auto device = value.toObject();
-                    const auto name = device.value("name").toString();
-                    if (name.isEmpty() || names.contains(name)) continue;
-                    names << name;
-                    auto description = device.value("description").toString();
-                    labels[name] = description.isEmpty() ? name : description;
-                }
-                if (!names.contains(current)) { names << current; labels[current] = current + " (unavailable)"; }
-                select->setLabels(labels); select->addItems(names); select->setCurrentText(current);
-            };
-            auto outputs = object.value("outputs").toArray();
-            for (const auto& window : object.value("windows").toArray()) outputs.append(window);
-            fill(m_soundOutput, outputs, true);
-            fill(m_soundInput, object.value("inputs").toArray(), false);
-            m_soundOptions->setToolTip({});
-        } else m_soundOptions->setToolTip("Audio devices unavailable; video recording remains available");
-        process->deleteLater();
-    });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) { m_soundDevicesLoading = false; process->deleteLater(); }
-    });
-    QTimer::singleShot(4000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
-    process->start(QCoreApplication::applicationFilePath(), {"--sound-list"});
-}
-
-void CaptureOverlay::refreshAecStatus(bool retest) {
-    if (!m_aecStatus || m_recordActive) return;
-    if (m_aecChecking) {
-        if (m_defaults.recordAudioEchoCancellation == 0)
-            for (auto* check : findChildren<QProcess*>())
-                if (check->property("aecCheck").toBool() && check->state() != QProcess::NotRunning) check->kill();
-        return;
-    }
-    m_aecChecking = true;
-    m_aecTestResult.clear();
-    updateSoundMeter();
-    m_aecStatus->setText(retest ? "AEC · testing…" : "AEC · checking");
-    m_aecTest->setEnabled(false);
-    m_aecTest->setText(retest ? "Testing…" : "Checking…");
-    const auto backend = qString(m_defaults.recordAudioEchoBackend);
-    auto* process = new QProcess(this);
-    process->setProperty("aecCheck", true);
-    // Inspect readiness when opening the controls; run installation and the
-    // benchmark only when the user chooses Test now / Retest.
-    QStringList args = retest ? QStringList{"--install", "--force"}
-                             : QStringList{"--status", QString::number(m_defaults.recordAudioEchoCancellation)};
-    if (backend == "npu") args << "--npu";
-    auto finish = [this, process, backend, retest] {
-        if (process->property("aecHandled").toBool()) return;
-        process->setProperty("aecHandled", true);
-        const auto test = QJsonDocument::fromJson(process->readAllStandardOutput()).object();
-        QString error;
-        if (process->property("aecTimedOut").toBool()) error = "test timed out";
-        else if (process->error() == QProcess::FailedToStart) error = "cannot start AEC tester";
-        else if (process->exitStatus() != QProcess::NormalExit || process->exitCode() != 0)
-            error = test["error"].toString("AEC tester exited unexpectedly");
-        else if (retest && test.isEmpty()) error = "AEC tester returned no result";
-        process->deleteLater();
-        if (backend != qString(m_defaults.recordAudioEchoBackend)) { m_aecChecking=false; refreshAecStatus(); return; }
-        auto* status = new QProcess(this);
-        auto done = [this, status, retest, test, error] {
-            if (status->property("aecHandled").toBool()) return;
-            status->setProperty("aecHandled", true);
-            const auto object=QJsonDocument::fromJson(status->readAllStandardOutput()).object();
-            auto text=object["description"].toString("AEC · cannot read test status");
-            if (retest) {
-                if (!error.isEmpty()) text = "Test failed · " + error;
-                else if (test["status"] == "pending") text = "Test not completed · " + test["reason"].toString("try again");
-                else if (test["status"] == "failed") text = "Test failed · " + test["reason"].toString("unknown error");
-                else if (object["model"].toInt() > 0) text = QString("Test passed · %1 %2").arg(object["backend"].toString().toUpper()).arg(object["model"].toInt());
-                else text = "Test failed · " + object["reason"].toString("cannot read test status");
-                m_aecTestResult = text;
-            }
-            m_aecStatus->setText(m_aecStatus->fontMetrics().elidedText(text, Qt::ElideRight, 270));m_aecStatus->setToolTip(text);m_aecChecking=false;
-            m_aecTest->setText(object["model"].toInt() > 0 ? "Retest" : "Test now");
-            m_aecTest->setEnabled(true);
-            m_meterKey.clear();status->deleteLater();updateSoundMeter();
-        };
-        connect(status,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[done](int,QProcess::ExitStatus){done();});
-        connect(status,&QProcess::errorOccurred,this,[done](QProcess::ProcessError e){if(e==QProcess::FailedToStart)done();});
-        const auto statusPolicy = retest && m_defaults.recordAudioEchoCancellation == 0 ? -1 : m_defaults.recordAudioEchoCancellation;
-        QStringList statusArgs{"--status",QString::number(statusPolicy)};
-        if(qString(m_defaults.recordAudioEchoBackend)=="npu")statusArgs<<"--npu";
-        status->start(hyprcapture::audio::aec::workerPath(),statusArgs);
-    };
-    connect(process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[finish](int,QProcess::ExitStatus){finish();});
-    connect(process,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError e){if(e==QProcess::FailedToStart)finish();});
-    QTimer::singleShot(180000,process,[process]{if(process->state()!=QProcess::NotRunning){process->setProperty("aecTimedOut",true);process->kill();}});
-    process->start(hyprcapture::audio::aec::workerPath(),args);
-}
-
-void CaptureOverlay::updateSoundMeter() {
-    const bool wanted = !m_aecChecking && isVisible() && m_overlayActive && m_soundMixer && m_soundMixer->isVisible();
-    const auto* target = selectedWindow();
-    if (!target) target = hoveredWindow();
-    const auto source = hyprcapture::audio::resolveOutput(m_defaults.recordAudioOutput, m_mode, target ? target->address.toStdString() : "");
-    if (m_soundOutput) {
-        const bool windowSource = source.starts_with("window:");
-        QString hint;
-        if (m_defaults.recordAudioOutput == "auto") hint = windowSource ? (target ? "Auto: " + target->title : "Auto: choose a window") : "Auto: system default output";
-        if (windowSource) hint += (hint.isEmpty() ? "" : "\n") + QString("Captures the window application's audio; windows sharing a process may share audio.");
-        m_soundOutput->setSelectionHint(hint);
-    }
-    // Preview both channels independently of which channels will be recorded.
-    const QStringList args{"--sound-meter", "mix",
-                           qString(source), qString(m_defaults.recordAudioInput), QString::number(m_defaults.recordAudioEchoCancellation), qString(m_defaults.recordAudioEchoBackend)};
-    const QString key = args.join(QChar(0x1f));
-    if (m_meterProcess && (!wanted || key != m_meterKey)) {
-        m_meterProcess->disconnect(this);
-        m_meterProcess->kill();
-        connect(m_meterProcess, &QProcess::finished, m_meterProcess, &QObject::deleteLater);
-        if (m_meterProcess->state() == QProcess::NotRunning) m_meterProcess->deleteLater();
-        m_meterProcess = nullptr; m_meterKey.clear();
-        m_systemMeter->reset(); m_micMeter->reset();
-    }
-    if (!wanted) { m_meterKey.clear(); return; }
-    if (m_meterProcess || m_meterKey == key) return;
-    m_meterKey = key;
-    auto* process = new QProcess(this); m_meterProcess = process;
-    auto buffer = std::make_shared<QByteArray>();
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process, buffer] {
-        buffer->append(process->readAllStandardOutput());
-        while (buffer->contains('\n')) {
-            const int end = buffer->indexOf('\n');
-            const auto object = QJsonDocument::fromJson(buffer->left(end)).object(); buffer->remove(0, end + 1);
-            if (object.contains("error")) m_systemMeter->setToolTip(object["error"].toString());
-            if (object.contains("aec") && m_aecStatus) {
-                const auto state = object["aec"].toString();
-                auto text = state == "unavailable" ? "AEC unavailable · raw mic" : object["description"].toString(
-                    hyprcapture::audio::aec::description(object,int(m_defaults.recordAudioEchoCancellation)));
-                if (state == "unavailable") m_aecTestResult.clear();
-                if (!m_aecTestResult.isEmpty()) text = m_aecTestResult;
-                m_aecStatus->setText(m_aecStatus->fontMetrics().elidedText(text, Qt::ElideRight, 270)); m_aecStatus->setToolTip(text);
-                if (!m_aecChecking && m_aecTest)
-                    m_aecTest->setText((state == "active" || state == "ready") ? "Retest" : "Test now");
-            }
-            if (!object.contains("levels")) continue;
-            const auto levels = object["levels"].toObject();
-            auto apply = [&levels](AudioMeter* meter, const char* role) {
-                const auto data = levels[role].toObject();
-                meter->setLevels(data["peak"].toDouble(), data["rms"].toDouble(), data["available"].toBool());
-            };
-            apply(m_systemMeter, "System"); apply(m_micMeter, "Microphone");
-        }
-        if (buffer->size() > 8192) buffer->clear();
-    });
-    auto failed = [this, process] {
-        if (m_meterProcess == process) { m_meterProcess = nullptr; m_systemMeter->reset(); m_micMeter->reset(); }
-        process->deleteLater();
-    };
-    connect(process, &QProcess::finished, this, [failed](int, QProcess::ExitStatus) { failed(); });
-    connect(process, &QProcess::errorOccurred, this, [failed](QProcess::ProcessError error) { if (error == QProcess::FailedToStart) failed(); });
-    process->start(QCoreApplication::applicationFilePath(), args);
-}
-
-void CaptureOverlay::updateRecordOptionsVisibility() {
-    if (m_record && !m_recordActive)
-        ensureRecordControls();
-    if (!m_recordOptions)
-        return;
-
-    const bool visible = m_record && !m_recordActive;
-    const bool imageAnimation = visible && isImageAnimationRecordFormat(currentRecordFormat());
-    if (imageAnimation && m_recordDuration)
-        m_recordDuration->setCurrentText(animationDurationChoice(currentRecordMaxSeconds()));
-
-    const auto updateSelect = [](InlineSelect* select, bool selectVisible) {
-        if (select)
-            select->setControlVisible(selectVisible);
-    };
-    updateSelect(m_recordCodec, visible && !imageAnimation);
-    updateSelect(m_recordFormat, visible);
-    updateSelect(m_recordFps, visible);
-    updateSelect(m_recordDuration, imageAnimation);
-    updateSelect(m_recordBackend, visible && !imageAnimation);
-    updateSelect(m_soundMode, visible);
-    updateSelect(m_soundOutput, visible);
-    updateSelect(m_soundInput, visible);
-    m_soundOutput->setEnabled(!imageAnimation);
-    m_soundInput->setEnabled(!imageAnimation);
-    m_soundOptions->setVisible(visible);
-    m_aecOptions->setVisible(visible && !imageAnimation);
-    updateSelect(m_soundPreset, visible);
-    m_soundPreset->setEnabled(!imageAnimation);
-    const bool manual = visible && !imageAnimation && m_defaults.recordAudioMix == "manual";
-    m_soundMixer->setVisible(manual);
-    m_systemGain->setEnabled(true);
-    m_micGain->setEnabled(true);
-    m_soundMode->setEnabled(!imageAnimation);
-    m_soundMode->setToolTip(imageAnimation ? "Animation formats do not support sound" : "Recording sound");
-    if (imageAnimation) m_soundMode->setCurrentText("Not supported");
-    else m_soundMode->setCurrentText(qString(hyprcapture::toString(m_defaults.recordAudio)));
-
-
-    m_recordOptions->setVisible(visible);
-    m_recordOptions->setSizePolicy(visible ? QSizePolicy::Fixed : QSizePolicy::Ignored, visible ? QSizePolicy::Fixed : QSizePolicy::Ignored);
-    if (!visible) {
-        m_recordOptions->setFixedSize(0, 0);
-    } else {
-        m_recordOptions->setMinimumSize(0, 0);
-        m_recordOptions->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        m_recordOptions->adjustSize();
-    }
-
-    updateRecordWarning();
 }
 
 hyprcapture::DecorationPolicy CaptureOverlay::currentWindowBorder() const {
@@ -3618,8 +2486,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
     }
 
     if (m_defaults.fushionMode && m_mode != hyprcapture::CaptureMode::Fullscreen) {
-        if (m_record)
-            m_recordError.clear();
+        m_recordError.clear();
         m_mode = hyprcapture::CaptureMode::Region;
         m_dragging = true;
         m_dragStart = event->pos();
@@ -3641,8 +2508,7 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
         return;
 
     m_dragging = true;
-    if (m_record)
-        m_recordError.clear();
+    m_recordError.clear();
     m_dragStart = event->pos();
     m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
     update();
@@ -4002,7 +2868,7 @@ QRect CaptureOverlay::captureRectForMode() const {
 }
 
 bool CaptureOverlay::perMonitorScreenshot() const {
-    return !m_record && m_mode == hyprcapture::CaptureMode::Fullscreen &&
+    return m_mode == hyprcapture::CaptureMode::Fullscreen &&
            currentFullscreenScope() == hyprcapture::FullscreenScope::PerMonitor;
 }
 
@@ -4525,12 +3391,6 @@ void CaptureOverlay::updateStatus() {
             setStatusText("no visible windows");
     };
 
-    if (m_recordActive) {
-        setStatusText(QString{});
-        relayoutToolbar();
-        return;
-    }
-
     if (!m_recordError.isEmpty()) {
         setStatusText(m_recordError);
         relayoutToolbar();
@@ -4591,20 +3451,6 @@ void CaptureOverlay::relayoutToolbar() {
     if (!m_toolbar)
         return;
 
-    if (m_soundOptions && m_soundOutput && m_soundInput) {
-        const int count = (m_soundOutput->isVisible() ? 1 : 0) + (m_soundInput->isVisible() ? 1 : 0);
-        const int deviceWidth = std::clamp((width() - 64 - 220) / std::max(1, count), 45, 210);
-        m_soundMode->setPrefix(width() < 500 ? "" : "Sound");
-        m_soundOutput->setPrefix(width() < 500 ? "" : "Source");
-        m_soundInput->setPrefix(width() < 500 ? "" : "Mic");
-        m_soundMode->setCompactWidth(width() < 500 ? 75 : 155);
-        m_soundPreset->setCompactWidth(width() < 500 ? 85 : 130);
-        if (m_soundMixer) m_soundMixer->setFixedWidth(std::min(550, std::max(1, width() - 52)));
-        if (m_aecOptions) m_aecOptions->setFixedWidth(std::min(550, std::max(1, width() - 52)));
-        m_soundOutput->setCompactWidth(deviceWidth);
-        m_soundInput->setCompactWidth(deviceWidth);
-        m_soundOptions->setFixedWidth(std::min(m_soundOptions->sizeHint().width(), std::max(1, width() - 52)));
-    }
     m_toolbar->setMinimumWidth(0);
     m_toolbar->setMaximumWidth(QWIDGETSIZE_MAX);
     m_toolbar->adjustSize();
@@ -4916,137 +3762,6 @@ QImage CaptureOverlay::renderResultImage(bool hdr) {
     return image;
 }
 
-QString CaptureOverlay::prepareRecordingRequest() {
-    m_recordError.clear();
-    QRect cap = captureRectForMode();
-    if (!cap.isValid()) {
-        m_recordError = QStringLiteral("invalid record target");
-        return {};
-    }
-
-    hyprcapture::RecordingRequest request;
-    request.id = hyprcapture::makeSessionId();
-    request.defaults = m_defaults;
-    request.defaults.mode = m_mode;
-    request.defaults.fullscreenScope = currentFullscreenScope();
-    request.defaults.windowBackground = currentRecordBackground();
-    if (m_mode != hyprcapture::CaptureMode::Window)
-        request.defaults.recordSolidAlpha = false;
-    request.defaults.windowBorder = currentWindowBorder();
-    request.defaults.windowShadow = currentWindowShadow();
-    request.defaults.includeCursor = m_recordCursor ? m_recordCursor->isChecked() : m_defaults.includeCursor;
-    const QString recordFormat = currentRecordFormat();
-    const bool imageAnimation = isImageAnimationRecordFormat(recordFormat);
-    request.defaults.recordFormat = recordFormat.toStdString();
-    request.defaults.recordFilenameTemplate = recordTemplateWithFormat(m_defaults.recordFilenameTemplate, recordFormat).toStdString();
-    request.defaults.recordAudio = imageAnimation ? hyprcapture::RecordAudio::Off : m_defaults.recordAudio;
-    request.defaults.recordAudioOutput = m_defaults.recordAudioOutput;
-    request.defaults.recordAudioInput = m_defaults.recordAudioInput;
-    request.defaults.recordCodec = imageAnimation ? recordFormat.toStdString() : codecConfigFromChoice(currentRecordCodec()).toStdString();
-    request.defaults.recordFps = currentRecordFps();
-    request.defaults.recordMaxSeconds = currentRecordMaxSeconds();
-    request.defaults.recordWindowBackend = imageAnimation ? hyprcapture::RecordWindowBackend::Compositor : currentRecordBackend();
-    request.mode = m_mode;
-
-    const QString conflict = recordOptionsConflict();
-    if (!conflict.isEmpty()) {
-        updateRecordWarning();
-        return {};
-    }
-
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        const auto* window = selectedWindow() ? selectedWindow() : hoveredWindow();
-        if (!window || window->address.isEmpty()) {
-            m_recordError = QStringLiteral("invalid record window");
-            return {};
-        }
-        request.windowAddress = window->address.toStdString();
-        cap = globalToLocalRect(windowFrameGeometry(*window));
-    }
-
-    const QRect globalRect = localToDesktopLogicalRect(cap);
-    if (!globalRect.isValid()) {
-        m_recordError = QStringLiteral("invalid record geometry");
-        return {};
-    }
-    request.targetGeometry = {.x = static_cast<double>(globalRect.x()),
-                              .y = static_cast<double>(globalRect.y()),
-                              .width = static_cast<double>(globalRect.width()),
-                              .height = static_cast<double>(globalRect.height())};
-
-    const QString requestPath = hyprcapture::ui::runtimeFile(QStringLiteral("record-request"), QStringLiteral(".json"));
-    const std::string json = hyprcapture::encodeRecordingRequestJson(request);
-    if (!writePrivateTextFile(requestPath, QByteArray(json.data(), static_cast<qsizetype>(json.size())))) {
-        m_recordError = QStringLiteral("record request write failed");
-        return {};
-    }
-
-    return requestPath;
-}
-
-bool CaptureOverlay::startRecording(const QString& requestPath) {
-    if (requestPath.isEmpty()) {
-        m_recordError = QStringLiteral("invalid record request");
-        return false;
-    }
-
-    const auto started = dispatchRecordingStart(requestPath);
-    if (!started.success) {
-        m_recordError = started.error.isEmpty() ? QStringLiteral("record start failed") : started.error;
-        QFile::remove(requestPath);
-    }
-    return started.success;
-}
-
-void CaptureOverlay::startPreparedRecording(const QString& requestPath) {
-    hide();
-    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
-    QTimer::singleShot(120, this, [this, requestPath] {
-        if (!startRecording(requestPath)) {
-            show();
-            if (m_toolbar) {
-                m_toolbar->setEnabled(true);
-                m_toolbar->show();
-            }
-            setCursor(Qt::CrossCursor);
-            m_finishing = false;
-            updateRecordOptionsVisibility();
-            updateStatus();
-            return;
-        }
-        traceTiming(QStringLiteral("record_start"));
-        qApp->quit();
-    });
-}
-
-void CaptureOverlay::launchRecordingCountdown(const QString& requestPath) {
-    const int countdownSeconds = currentRecordCountdownSeconds();
-    if (countdownSeconds <= 0) {
-        startPreparedRecording(requestPath);
-        return;
-    }
-
-    hide();
-    qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QStringList args{QStringLiteral("--record-countdown-request"), requestPath, QStringLiteral("--record-countdown-seconds"), QString::number(countdownSeconds)};
-    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args)) {
-        show();
-        QFile::remove(requestPath);
-        m_recordError = QStringLiteral("record countdown start failed");
-        m_finishing = false;
-        updateRecordOptionsVisibility();
-        updateStatus();
-        return;
-    }
-
-    traceTiming(QStringLiteral("record_countdown_start"));
-    qApp->quit();
-}
-
-bool CaptureOverlay::stopRecording() {
-    return dispatchRecordingStop().success;
-}
-
 QImage CaptureOverlay::scrollWindowBackground(const QImage& frame, const QRect& geometry) {
     auto* window = selectedWindow();
     const auto backgroundMode = currentWindowBackground();
@@ -5247,7 +3962,7 @@ void CaptureOverlay::startHdrEditBase() {
 void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     traceTiming("overlay.begin_edit_requested");
     ScopedUiTiming timing("overlay.begin_edit");
-    if (m_editing || m_record || m_recordActive)
+    if (m_editing)
         return;
     if (perMonitorScreenshot())
         m_perMonitorGeometry = localToDesktopLogicalRect(fullscreenCaptureRect());
@@ -5563,23 +4278,11 @@ void CaptureOverlay::pinInPlaceImage() {
 void CaptureOverlay::finishCapture() {
     if (m_finishing || m_scrolling)
         return;
-    if (m_defaults.inPlaceEditToolbar && !m_record && !m_recordActive) {
+    if (m_defaults.inPlaceEditToolbar) {
         beginInPlaceEdit();
         return;
     }
     m_finishing = true;
-
-    if (m_record) {
-        const QString requestPath = prepareRecordingRequest();
-        if (requestPath.isEmpty()) {
-            m_finishing = false;
-            updateStatus();
-            return;
-        }
-        emit finishingStarted();
-        launchRecordingCountdown(requestPath);
-        return;
-    }
 
     emit finishingStarted();
     if (m_mode == hyprcapture::CaptureMode::Window) {

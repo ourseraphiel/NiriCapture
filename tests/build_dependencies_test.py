@@ -37,7 +37,7 @@ cmake_minimum_required(VERSION 3.19)
 project(dependency-diagnostics NONE)
 list(PREPEND CMAKE_MODULE_PATH "{modules.as_posix()}")
 include("{(repo / 'cmake/Dependencies.cmake').as_posix()}")
-if(NOT TARGET PkgConfig::PULSE OR NOT TARGET PkgConfig::FFTW)
+if(NOT TARGET PkgConfig::GIO)
   message(FATAL_ERROR "Dependency results were lost outside the checker")
 endif()
 """)
@@ -48,7 +48,7 @@ endif()
         ([use_system_opencv, "-DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=TRUE"], ["OpenCV core/imgproc", "--needed opencv"]),
         ([use_system_opencv, "-DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=TRUE",
           "-DCMAKE_DISABLE_FIND_PACKAGE_LayerShellQt=TRUE"], ["LayerShellQt", "OpenCV core/imgproc", "--needed layer-shell-qt opencv"]),
-        (["-DFIXTURE_MISSING_PKG=PIPEWIRE"], ["libpipewire-0.3 (pkg-config)", "--needed libpipewire"]),
+        (["-DFIXTURE_MISSING_PKG=GIO"], ["gio-2.0;gio-unix-2.0 (pkg-config)", "--needed glib2"]),
         (["-DFIXTURE_MISSING_QT=Svg"], ["Qt6Svg", "--needed qt6-svg"]),
         (["-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE"], ["pkg-config (required", "--needed pkgconf"]),
     ]
@@ -66,4 +66,4 @@ endif()
                 assert value in output, output
         else:
             assert result.returncode == 0, output
-print("PASS: dependency success, OpenCV, multiple missing packages, PipeWire, Qt Svg, and pkg-config")
+print("PASS: dependency success, OpenCV, multiple missing packages, GIO, Qt Svg, and pkg-config")

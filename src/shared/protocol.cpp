@@ -23,9 +23,6 @@ constexpr std::size_t MAX_METADATA_STRING_BYTES = 4096;
 constexpr std::size_t MAX_PATH_BYTES = 4096;
 constexpr int         MAX_ARTIFACT_DIMENSION = 32768;
 constexpr double      MAX_LOGICAL_COORDINATE = 1'000'000.0;
-constexpr std::int64_t MAX_RECORD_FPS = 240;
-constexpr std::int64_t MAX_RECORD_SECONDS = 24 * 60 * 60;
-constexpr std::int64_t MAX_RECORD_COUNTDOWN_SECONDS = 60;
 
 std::string boundedString(const std::string& value, std::size_t maxBytes) {
     if (value.size() <= maxBytes)
@@ -100,30 +97,6 @@ Json defaultsJson(const CaptureDefaults& defaults) {
         {"filenameTemplate", boundedString(defaults.filenameTemplate, MAX_METADATA_STRING_BYTES)},
         {"notificationTitleTemplate", boundedString(defaults.notificationTitleTemplate, MAX_METADATA_STRING_BYTES)},
         {"notificationBodyTemplate", boundedString(defaults.notificationBodyTemplate, MAX_METADATA_STRING_BYTES)},
-        {"recordSaveDir", boundedString(defaults.recordSaveDir, MAX_PATH_BYTES)},
-        {"recordFilenameTemplate", boundedString(defaults.recordFilenameTemplate, MAX_METADATA_STRING_BYTES)},
-        {"recordFormat", boundedString(defaults.recordFormat, MAX_METADATA_STRING_BYTES)},
-        {"recordTransparentFormat", boundedString(defaults.recordTransparentFormat, MAX_METADATA_STRING_BYTES)},
-        {"recordAudio", toString(defaults.recordAudio)},
-        {"recordAudioEchoCancellation", defaults.recordAudioEchoCancellation},
-        {"recordAudioEchoBackend", defaults.recordAudioEchoBackend},
-        {"recordAudioMix", defaults.recordAudioMix},
-        {"recordAudioSystemGain", defaults.recordAudioSystemGain},
-        {"recordAudioMicGain", defaults.recordAudioMicGain},
-        {"recordAudioOutput", boundedString(defaults.recordAudioOutput, MAX_METADATA_STRING_BYTES)},
-        {"recordAudioInput", boundedString(defaults.recordAudioInput, MAX_METADATA_STRING_BYTES)},
-        {"recordCodec", boundedString(defaults.recordCodec, MAX_METADATA_STRING_BYTES)},
-        {"recordTransparentCodec", boundedString(defaults.recordTransparentCodec, MAX_METADATA_STRING_BYTES)},
-        {"recordSolidAlpha", defaults.recordSolidAlpha},
-        {"recordPreset", boundedString(defaults.recordPreset, MAX_METADATA_STRING_BYTES)},
-        {"recordGsrFlags", boundedString(defaults.recordGsrFlags, MAX_METADATA_STRING_BYTES)},
-        {"recordWindowBackend", toString(defaults.recordWindowBackend)},
-        {"recordFps", std::clamp<std::int64_t>(defaults.recordFps, 1, MAX_RECORD_FPS)},
-        {"recordFpsOptions", boundedString(defaults.recordFpsOptions, MAX_METADATA_STRING_BYTES)},
-        {"recordWindowFpsLimit", std::clamp<std::int64_t>(defaults.recordWindowFpsLimit, 0, MAX_RECORD_FPS)},
-        {"recordWindowRealBgFpsLimit", std::clamp<std::int64_t>(defaults.recordWindowRealBgFpsLimit, 0, MAX_RECORD_FPS)},
-        {"recordMaxSeconds", std::clamp<std::int64_t>(defaults.recordMaxSeconds, 0, MAX_RECORD_SECONDS)},
-        {"recordCountdownSeconds", std::clamp<std::int64_t>(defaults.recordCountdownSeconds, 0, MAX_RECORD_COUNTDOWN_SECONDS)},
         {"thumbnailTimeoutMs", std::clamp<std::int64_t>(defaults.thumbnailTimeoutMs, 0, 60 * 60 * 1000)},
         {"thumbnailMonitor", boundedString(defaults.thumbnailMonitor, MAX_METADATA_STRING_BYTES)},
         {"thumbnailMaxWidth", std::clamp<std::int64_t>(defaults.thumbnailMaxWidth, 48, 1024)},
@@ -268,26 +241,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
         !stringValue(obj, "hdrClipboardFormat", defaults.hdrClipboardFormat, 16, false) ||
         (defaults.hdrDragFormat != "heic" && defaults.hdrDragFormat != "sdr") ||
         (defaults.hdrClipboardFormat != "heic" && defaults.hdrClipboardFormat != "sdr")) return false;
-    if (!stringValue(obj, "recordAudio", value, MAX_METADATA_STRING_BYTES, false))
-        return false;
-    if (obj.contains("recordAudio")) {
-        if (value != "off" && value != "system" && value != "microphone" && value != "mix")
-            return false;
-        defaults.recordAudio = parseRecordAudio(value);
-    }
-    if (obj.contains("recordAudioEchoCancellation") && obj["recordAudioEchoCancellation"].is_boolean())
-        defaults.recordAudioEchoCancellation = obj["recordAudioEchoCancellation"].get<bool>() ? 1 : 0;
-    else if (!int64Value(obj, "recordAudioEchoCancellation", defaults.recordAudioEchoCancellation, -1, 1, false)) return false;
-    if (!stringValue(obj, "recordAudioEchoBackend", defaults.recordAudioEchoBackend, MAX_METADATA_STRING_BYTES, false) ||
-        (defaults.recordAudioEchoBackend != "cpu" && defaults.recordAudioEchoBackend != "npu")) return false;
-    if (!stringValue(obj, "recordAudioMix", defaults.recordAudioMix, MAX_METADATA_STRING_BYTES, false) ||
-        (defaults.recordAudioMix != "manual" && defaults.recordAudioMix != "auto-balance" && defaults.recordAudioMix != "voice-priority") ||
-        !int64Value(obj, "recordAudioSystemGain", defaults.recordAudioSystemGain, -61, 24, false) ||
-        !int64Value(obj, "recordAudioMicGain", defaults.recordAudioMicGain, -61, 24, false)) return false;
-    if (stringValue(obj, "recordWindowBackend", value, MAX_METADATA_STRING_BYTES, false))
-        defaults.recordWindowBackend = parseRecordWindowBackend(value, defaults.recordWindowBackend);
-    else
-        return false;
     if (obj.contains("dynamicWindowMetadata") && !boolValue(obj, "dynamicWindowMetadata", defaults.dynamicWindowMetadata, false))
         return false;
     if (obj.contains("windowWheelScroll") && !boolValue(obj, "windowWheelScroll", defaults.windowWheelScroll, false))
@@ -327,23 +280,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
         stringValue(obj, "fullscreenPreviewRounding", defaults.fullscreenPreviewRounding, MAX_METADATA_STRING_BYTES, false) &&
         stringValue(obj, "saveDir", defaults.saveDir, MAX_PATH_BYTES, false) &&
         stringValue(obj, "filenameTemplate", defaults.filenameTemplate, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordSaveDir", defaults.recordSaveDir, MAX_PATH_BYTES, false) &&
-        stringValue(obj, "recordFilenameTemplate", defaults.recordFilenameTemplate, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordFormat", defaults.recordFormat, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordTransparentFormat", defaults.recordTransparentFormat, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordAudioOutput", defaults.recordAudioOutput, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordAudioInput", defaults.recordAudioInput, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordCodec", defaults.recordCodec, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordTransparentCodec", defaults.recordTransparentCodec, MAX_METADATA_STRING_BYTES, false) &&
-        boolValue(obj, "recordSolidAlpha", defaults.recordSolidAlpha, false) &&
-        stringValue(obj, "recordPreset", defaults.recordPreset, MAX_METADATA_STRING_BYTES, false) &&
-        stringValue(obj, "recordGsrFlags", defaults.recordGsrFlags, MAX_METADATA_STRING_BYTES, false) &&
-        int64Value(obj, "recordFps", defaults.recordFps, 1, MAX_RECORD_FPS, false) &&
-        stringValue(obj, "recordFpsOptions", defaults.recordFpsOptions, MAX_METADATA_STRING_BYTES, false) &&
-        int64Value(obj, "recordWindowFpsLimit", defaults.recordWindowFpsLimit, 0, MAX_RECORD_FPS, false) &&
-        int64Value(obj, "recordWindowRealBgFpsLimit", defaults.recordWindowRealBgFpsLimit, 0, MAX_RECORD_FPS, false) &&
-        int64Value(obj, "recordMaxSeconds", defaults.recordMaxSeconds, 0, MAX_RECORD_SECONDS, false) &&
-        int64Value(obj, "recordCountdownSeconds", defaults.recordCountdownSeconds, 0, MAX_RECORD_COUNTDOWN_SECONDS, false) &&
         int64Value(obj, "thumbnailTimeoutMs", defaults.thumbnailTimeoutMs, 0, 60 * 60 * 1000, false) &&
         stringValue(obj, "thumbnailMonitor", defaults.thumbnailMonitor, MAX_METADATA_STRING_BYTES, false) &&
         int64Value(obj, "thumbnailMaxWidth", defaults.thumbnailMaxWidth, 48, 1024, false) &&
@@ -478,7 +414,6 @@ std::string encodeSessionJson(const CaptureSession& session) {
         };
     }
     root["regionCaptureAvailable"] = session.regionCaptureAvailable;
-    root["recordingAvailable"] = session.recordingAvailable;
     root["scrollSessionVersion"] = session.scrollSessionVersion;
     if (session.cursorPosition)
         root["cursorPosition"] = pointJson(*session.cursorPosition);
@@ -568,8 +503,6 @@ std::optional<CaptureSession> decodeSessionJson(const std::string& json) {
     if (!intValue(root, "scrollSessionVersion", session.scrollSessionVersion, 0, 65535, false))
         return std::nullopt;
     if (!boolValue(root, "regionCaptureAvailable", session.regionCaptureAvailable, false))
-        return std::nullopt;
-    if (!boolValue(root, "recordingAvailable", session.recordingAvailable, false))
         return std::nullopt;
     if (!stringValue(root, "id", session.id, MAX_METADATA_STRING_BYTES) || session.id.empty())
         return std::nullopt;

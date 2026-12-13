@@ -53,7 +53,6 @@ namespace {
 
 namespace thumbnail = hyprcapture::ui::thumbnail;
 
-constexpr int kTranscodeProgressRingSize = 64;
 constexpr double kSwipeCloseThreshold = 120.0;
 constexpr double kSwipeDeleteThreshold = 90.0;
 constexpr int kMaxOpenWithApps = 16;
@@ -146,77 +145,6 @@ class ImageBorderOverlay final : public QWidget {
     int m_size;
     qreal m_radius;
     QColor m_color;
-};
-
-class TranscodeProgressOverlay final : public QWidget {
-  public:
-    explicit TranscodeProgressOverlay(QWidget* parent = nullptr) : QWidget(parent) {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        connect(&m_spinTimer, &QTimer::timeout, this, [this] {
-            m_rotation = std::fmod(m_rotation + 8.0, 360.0);
-            update();
-        });
-        m_spinTimer.setInterval(33);
-    }
-
-    void setProgress(double progress) {
-        m_failed = false;
-        m_progress = progress < 0.0 ? -1.0 : std::clamp(progress, 0.0, 1.0);
-        setVisible(true);
-        if (!m_spinTimer.isActive())
-            m_spinTimer.start();
-        update();
-    }
-
-    void finish(bool success) {
-        m_spinTimer.stop();
-        m_progress = success ? 1.0 : m_progress;
-        m_failed = !success;
-        setVisible(!success);
-        update();
-    }
-
-  protected:
-    void paintEvent(QPaintEvent*) override {
-        if (!isVisible())
-            return;
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.fillRect(rect(), QColor(0, 0, 0, 105));
-
-        const int available = std::max(32, std::min(width(), height()) - 20);
-        const int side = std::min(kTranscodeProgressRingSize, available);
-        const QRectF ring((width() - side) / 2.0, (height() - side) / 2.0, side, side);
-        const double penWidth = std::clamp(side / 13.0, 4.0, 9.0);
-
-        painter.setPen(QPen(QColor(255, 255, 255, 72), penWidth, Qt::SolidLine, Qt::RoundCap));
-        painter.drawArc(ring, 0, 360 * 16);
-
-        if (!m_failed) {
-            painter.setPen(QPen(QColor(59, 130, 246, 235), penWidth, Qt::SolidLine, Qt::RoundCap));
-            painter.drawArc(ring, 90 * 16, static_cast<int>(-360 * 16 * std::max(0.0, m_progress)));
-            painter.setPen(QPen(QColor(147, 197, 253, 245), penWidth, Qt::SolidLine, Qt::RoundCap));
-            painter.drawArc(ring, static_cast<int>((90.0 - m_rotation) * 16.0), -62 * 16);
-        } else {
-            painter.setPen(QPen(QColor(248, 113, 113, 235), penWidth, Qt::SolidLine, Qt::RoundCap));
-            painter.drawArc(ring, 0, 360 * 16);
-        }
-
-        QFont font = painter.font();
-        font.setBold(true);
-        font.setPointSize(std::clamp(side / 5, 12, 28));
-        painter.setFont(font);
-        painter.setPen(QColor(255, 255, 255, 245));
-        const QString text = m_failed ? hyprcapture::ui::uiText("Failed") : (m_progress < 0.0 ? QStringLiteral("…") : QStringLiteral("%1%").arg(static_cast<int>(std::round(m_progress * 100.0))));
-        painter.drawText(ring, Qt::AlignCenter, text);
-    }
-
-  private:
-    QTimer m_spinTimer;
-    double m_progress = 0.0;
-    double m_rotation = 0.0;
-    bool   m_failed = false;
 };
 
 namespace {
@@ -472,9 +400,6 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
         auto* border = new ImageBorderOverlay(static_cast<int>(m_defaults.thumbnailBorderSize), static_cast<qreal>(m_defaults.thumbnailRounding), thumbnail::imageBorderColor(QApplication::palette(), m_defaults), m_imageLabel);
         border->setGeometry(m_imageLabel->rect());
     }
-    m_transcodeOverlay = new TranscodeProgressOverlay(m_imageLabel);
-    m_transcodeOverlay->setGeometry(m_imageLabel->rect().adjusted(borderWidth, borderWidth, -borderWidth, -borderWidth));
-    m_transcodeOverlay->hide();
     m_imageOrigin = m_imageLabel->pos();
     m_imageLabel->raise();
 
@@ -611,8 +536,6 @@ void ResultThumbnail::closeEvent(QCloseEvent* event) {
 }
 
 void ResultThumbnail::mousePressEvent(QMouseEvent* event) {
-    if (m_transcodeProgressActive)
-        return;
     if (event->button() != Qt::LeftButton)
         return;
 
@@ -622,8 +545,6 @@ void ResultThumbnail::mousePressEvent(QMouseEvent* event) {
 }
 
 void ResultThumbnail::mouseMoveEvent(QMouseEvent* event) {
-    if (m_transcodeProgressActive)
-        return;
     if (!(event->buttons() & Qt::LeftButton) || m_draggingFile)
         return;
 
@@ -637,22 +558,16 @@ void ResultThumbnail::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ResultThumbnail::mouseReleaseEvent(QMouseEvent* event) {
-    if (m_transcodeProgressActive)
-        return;
     if ((!m_saveCapture || !m_saveCapture->savedPath.isEmpty()) && event->button() == Qt::LeftButton && !m_dragMoved && !m_path.isEmpty() && openPath(m_path))
         close();
 }
 
 void ResultThumbnail::contextMenuEvent(QContextMenuEvent* event) {
     event->accept();
-    if (m_transcodeProgressActive)
-        return;
     toggleMenu();
 }
 
 void ResultThumbnail::wheelEvent(QWheelEvent* event) {
-    if (m_transcodeProgressActive)
-        return;
     if (m_swipeCompleting)
         return;
 
@@ -863,8 +778,6 @@ void ResultThumbnail::restoreClipboard() const {
 }
 
 void ResultThumbnail::startFileDrag() {
-    if (m_transcodeProgressActive)
-        return;
     const QString dragPath = m_dragPath.isEmpty() ? m_path : m_dragPath;
     if (!QFileInfo(dragPath).isFile())
         return;
@@ -896,7 +809,7 @@ void ResultThumbnail::enterEvent(QEnterEvent*) {
 }
 
 void ResultThumbnail::leaveEvent(QEvent*) {
-    if (!m_transcodeProgressActive && m_closeTimer.interval() > 0)
+    if (m_closeTimer.interval() > 0)
         m_closeTimer.start();
 }
 
@@ -908,21 +821,6 @@ void ResultThumbnail::setImagePixmap(const QPixmap& pixmap) {
     m_dragPreview = thumbnail::roundedPixmap(thumbnail::scaledPixmap(pixmap, m_targetScreen, thumbnail::maximumSize(m_defaults)),
                                            static_cast<qreal>(m_defaults.thumbnailRounding));
     m_imageLabel->setPixmap(m_dragPreview);
-}
-
-void ResultThumbnail::setTranscodeProgress(double progress) {
-    m_transcodeProgressActive = true;
-    setMenuVisible(false);
-    m_closeTimer.stop();
-    if (m_transcodeOverlay)
-        m_transcodeOverlay->setProgress(progress);
-}
-
-void ResultThumbnail::finishTranscodeProgress(bool success, int timeoutMs) {
-    m_transcodeProgressActive = !success;
-    if (m_transcodeOverlay)
-        m_transcodeOverlay->finish(success);
-    startCloseTimer(timeoutMs);
 }
 
 void ResultThumbnail::startCloseTimer(int timeoutMs) {

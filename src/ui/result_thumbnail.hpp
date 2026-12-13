@@ -17,7 +17,6 @@ class QPixmap;
 class QScreen;
 class QWidget;
 class SwipeBackdrop;
-class TranscodeProgressOverlay;
 
 class ResultThumbnail final : public QWidget {
     Q_OBJECT
@@ -32,8 +31,6 @@ class ResultThumbnail final : public QWidget {
     void setOutputPath(const QString& path);
     void setDragPath(const QString& path) { m_dragPath = path; }
     void setImagePixmap(const QPixmap& pixmap);
-    void setTranscodeProgress(double progress);
-    void finishTranscodeProgress(bool success, int timeoutMs);
     void applySynchronizedSwipeOffset(const QPointF& offset);
     void resetSynchronizedSwipe();
     void animateSynchronizedSwipeOut(bool deleteRequested);
@@ -91,7 +88,6 @@ class ResultThumbnail final : public QWidget {
     QPointer<QScreen> m_targetScreen;
     QWidget* m_card = nullptr;
     SwipeBackdrop* m_swipeBackdrop = nullptr;
-    TranscodeProgressOverlay* m_transcodeOverlay = nullptr;
     QLabel* m_imageLabel = nullptr;
     QWidget* m_menuShell = nullptr;
     QWidget* m_menuPanel = nullptr;
@@ -102,7 +98,6 @@ class ResultThumbnail final : public QWidget {
     bool    m_dragMoved = false;
     bool    m_draggingFile = false;
     bool    m_swipeCompleting = false;
-    bool    m_transcodeProgressActive = false;
     QTimer  m_closeTimer;
     QTimer  m_swipeResetTimer;
 };

@@ -33,9 +33,6 @@ class QPropertyAnimation;
 class QScreen;
 class QTimer;
 class InlineSelect;
-class PillToggle;
-class AudioMeter;
-class QSlider;
 class QProcess;
 class QThreadPool;
 class QThread;
@@ -53,7 +50,7 @@ class CaptureOverlay final : public QMainWindow {
     Q_PROPERTY(double overlayOpacity READ overlayOpacity WRITE setOverlayOpacity)
 
   public:
-    explicit CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, bool record, bool recordActive, QString sessionJson, QWidget* parent = nullptr);
+    explicit CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick, QString sessionJson, QWidget* parent = nullptr);
     CaptureOverlay(const CaptureOverlay& source, const QRect& overlayGeometry, bool active, QWidget* parent = nullptr);
     ~CaptureOverlay() override;
 
@@ -155,7 +152,6 @@ class CaptureOverlay final : public QMainWindow {
     bool m_hdrEditPreviewBusy = false;
     bool m_hdrEditPreviewDirty = false;
     void buildToolbar();
-    void ensureRecordControls();
     void initializeOverlay(const QRect& overlayGeometry);
     bool requestActivation();
     void parseSessionJson(const QString& json);
@@ -187,11 +183,6 @@ class CaptureOverlay final : public QMainWindow {
     void exportInPlaceImage();
     void pinInPlaceImage();
     void cancelCapture();
-    QString prepareRecordingRequest();
-    void launchRecordingCountdown(const QString& requestPath);
-    void startPreparedRecording(const QString& requestPath);
-    bool startRecording(const QString& requestPath);
-    bool stopRecording();
     void renderAndSaveCapture();
     void saveImage(const QImage& image,
                    const QImage& hdrImage,
@@ -247,20 +238,6 @@ class CaptureOverlay final : public QMainWindow {
     void hideOptionPopups();
     hyprcapture::FullscreenScope currentFullscreenScope() const;
     hyprcapture::WindowBackground currentWindowBackground() const;
-    hyprcapture::WindowBackground currentRecordBackground() const;
-    bool currentRecordTransparencyRequired() const;
-    bool currentRecordAlphaRequested() const;
-    QString currentRecordFormat() const;
-    QString currentRecordCodec() const;
-    int currentRecordFps() const;
-    int currentRecordMaxSeconds() const;
-    int currentRecordCountdownSeconds() const;
-    hyprcapture::RecordWindowBackend currentRecordBackend() const;
-    void applyRecordDefaultsForCurrentBackground();
-    QString recordOptionsConflict() const;
-    QString recordOptionsWarning() const;
-    void updateRecordOptionsVisibility();
-    void updateRecordWarning();
     hyprcapture::DecorationPolicy currentWindowBorder() const;
     hyprcapture::DecorationPolicy currentWindowShadow() const;
     QRect windowFrameGeometry(const WindowArtifact& window) const;
@@ -294,8 +271,6 @@ class CaptureOverlay final : public QMainWindow {
     hyprcapture::CaptureDefaults m_defaults;
     hyprcapture::CaptureMode     m_mode;
     bool                      m_quick = false;
-    bool                      m_record = false;
-    bool                      m_recordActive = false;
     bool                      m_scrolling = false;
     bool                      m_scrollResult = false;
     QImage                    m_scrollOriginal, m_scrollFirstFrame, m_scrollHdrOriginal, m_scrollSdrImage;
@@ -305,7 +280,6 @@ class CaptureOverlay final : public QMainWindow {
     QString                   m_recordError;
     bool                      m_sessionDecoded = false;
     bool                      m_regionCaptureAvailable = false;
-    bool                      m_recordingAvailable = true;
     int                       m_scrollSessionVersion = 0;
     hyprcapture::ui::ScrollCaptureController* m_scrollController = nullptr;
     bool                      m_confirmBeforeCapture = false;
@@ -336,8 +310,6 @@ class CaptureOverlay final : public QMainWindow {
     QRect                     m_perMonitorGeometry;
     QPoint                    m_cursorLogicalPosition;
     bool                      m_hasCursorLogicalPosition = false;
-    bool                      m_recordFormatAuto = true;
-    bool                      m_recordCodecAuto = true;
     bool                      m_fullscreenClientSelected = false;
 
     QWidget*     m_toolbar = nullptr;
@@ -346,43 +318,10 @@ class CaptureOverlay final : public QMainWindow {
     InlineSelect* m_fullscreenScope = nullptr;
     InlineSelect* m_windowBackground = nullptr;
     void saveRememberedSettings();
-    void refreshSoundDevices();
-    void updateSoundMeter();
-    void refreshAecStatus(bool retest = false);
-    QWidget* m_aecOptions = nullptr;
-    InlineSelect* m_echoCancellation = nullptr;
-    InlineSelect* m_echoBackend = nullptr;
-    QLabel* m_aecStatus = nullptr;
-    QPushButton* m_aecTest = nullptr;
-    QString m_aecTestResult;
-    bool m_aecChecking = false;
-    QWidget* m_soundMixer = nullptr;
-    InlineSelect* m_soundPreset = nullptr;
-    QSlider* m_systemGain = nullptr;
-    QSlider* m_micGain = nullptr;
-    AudioMeter* m_systemMeter = nullptr;
-    AudioMeter* m_micMeter = nullptr;
-    QProcess* m_meterProcess = nullptr;
-    QString m_meterKey;
-
-    QWidget*      m_soundOptions = nullptr;
-    InlineSelect* m_soundMode = nullptr;
-    InlineSelect* m_soundOutput = nullptr;
-    InlineSelect* m_soundInput = nullptr;
-    bool m_soundDevicesLoading = false;
-    QWidget*      m_recordOptions = nullptr;
-    InlineSelect* m_recordCodec = nullptr;
-    InlineSelect* m_recordFormat = nullptr;
-    InlineSelect* m_recordFps = nullptr;
-    InlineSelect* m_recordDuration = nullptr;
-    InlineSelect* m_recordBackend = nullptr;
-    PillToggle*   m_recordCursor = nullptr;
-    QLabel*       m_recordWarning = nullptr;
     QWidget* m_dynamicRangeControl = nullptr;
     QPushButton* m_sdrButton = nullptr;
     QPushButton* m_hdrButton = nullptr;
     bool m_hasHdrScreen = false;
-    QPushButton*  m_recordToggle = nullptr;
     QPushButton*  m_confirmButton = nullptr;
     QLabel*      m_status = nullptr;
     QImage       m_desktopImage;

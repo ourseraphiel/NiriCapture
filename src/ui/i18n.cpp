@@ -2,6 +2,7 @@
 #include "ui/translations_catalog.hpp"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibraryInfo>
@@ -45,7 +46,11 @@ public:
     explicit UiTranslator(const QString& language, QObject* parent)
         : QTranslator(parent) {
         const QJsonObject catalogs = QJsonDocument::fromJson(QByteArray(detail::kUiTranslationCatalog)).object();
-        m_messages = catalogs.value(language).toObject();
+        const QJsonObject messages = catalogs.value(language).toObject();
+        // QJsonObject hash lookup can miss entries at some table sizes even
+        // though iteration finds them; build our own hash by iterating once.
+        for (auto it = messages.begin(); it != messages.end(); ++it)
+            m_messages.insert(it.key(), it.value().toString());
     }
 
     bool isEmpty() const override { return m_messages.isEmpty(); }
@@ -58,12 +63,12 @@ public:
         // translator handle plural messages or absent source strings.
         if (!sourceText || n >= 0)
             return {};
-        const auto text = m_messages.value(QString::fromUtf8(sourceText));
-        return text.isString() ? text.toString() : QString{};
+        const auto it = m_messages.constFind(QString::fromUtf8(sourceText));
+        return it == m_messages.constEnd() ? QString{} : it.value();
     }
 
 private:
-    QJsonObject m_messages;
+    QHash<QString, QString> m_messages;
 };
 
 void removeCatalog(QPointer<QTranslator>& translator) {

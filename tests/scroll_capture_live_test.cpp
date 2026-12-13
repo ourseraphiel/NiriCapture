@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
       session.windows.push_back(info);
     }
     auto *overlay = new CaptureOverlay(
-        defaults, false, false, false,
+        defaults, false,
         QString::fromStdString(hyprcapture::encodeSessionJson(session)));
     overlay->show();
     QTimer::singleShot(400, &app, [&, overlay, capture, expected, windowMode, alphaFixture] {

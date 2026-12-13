@@ -1,6 +1,5 @@
 #include "shared/protocol.hpp"
 #include "ui/timing.hpp"
-#include "audio/helper.hpp"
 #include "shared/config.hpp"
 #include "ui/capture_overlay.hpp"
 #include "ui/clipboard_utils.hpp"
@@ -23,9 +22,6 @@
 #include <QDir>
 #include <QDebug>
 #include <QElapsedTimer>
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusVirtualObject>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -41,7 +37,6 @@
 #include <QPixmap>
 #include <QProcess>
 #include <QScreen>
-#include <QTimer>
 #include <QWidget>
 
 #include <algorithm>
@@ -88,9 +83,6 @@ constexpr int    MAX_THUMBNAIL_DIMENSION = 32768;
 constexpr int    THUMBNAIL_DECODE_MAX_WIDTH = 720;
 constexpr int    THUMBNAIL_DECODE_MAX_HEIGHT = 480;
 constexpr int    MAX_THUMBNAIL_TIMEOUT_MS = 60 * 60 * 1000;
-constexpr int    MAX_RECORD_COUNTDOWN_SECONDS = 60;
-constexpr qint64 MAX_RECORD_REQUEST_BYTES = 64LL * 1024LL;
-constexpr int    APNG_TRANSCODE_FPS = 60;
 
 bool flagValue(const QCommandLineParser& parser, const QString& name, bool fallback) {
     const auto value = parser.value(name);
@@ -149,277 +141,6 @@ bool trustedDirectory(const QString& path) {
         (st.st_mode & 0022) == 0;
 }
 
-struct DispatchCommandResult {
-    bool    success = false;
-    QString error;
-};
-
-DispatchCommandResult dispatchRecordingStart(const QString& requestPath) {
-    if (requestPath.isEmpty())
-        return {.success = false, .error = QStringLiteral("record request missing")};
-    if (!hyprcapture::ui::isPrivateRuntimeFile(requestPath, MAX_RECORD_REQUEST_BYTES))
-        return {.success = false, .error = QStringLiteral("invalid record request")};
-
-    // Recording dispatch went through the Hyprland plugin; unavailable here.
-    return {.success = false, .error = QStringLiteral("recording unavailable")};
-}
-
-class RecordingCountdownDisplay final : public QWidget {
-  public:
-    explicit RecordingCountdownDisplay(QScreen* screen) : QWidget(nullptr) {
-        setWindowTitle(QStringLiteral("HyprCapture Countdown"));
-        setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
-        setAttribute(Qt::WA_TranslucentBackground);
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_ShowWithoutActivating);
-        setFocusPolicy(Qt::NoFocus);
-
-        setGeometry(screen ? screen->geometry() : QRect(0, 0, 1280, 720));
-
-        winId();
-        if (screen && windowHandle())
-            windowHandle()->setScreen(screen);
-        if (auto* layerWindow = LayerShellQt::Window::get(windowHandle())) {
-            if (screen)
-                layerWindow->setScreen(screen);
-            layerWindow->setScope("hyprcapture-countdown");
-            layerWindow->setLayer(LayerShellQt::Window::LayerOverlay);
-            layerWindow->setAnchors(LayerShellQt::Window::Anchors{LayerShellQt::Window::AnchorTop} | LayerShellQt::Window::AnchorBottom |
-                                    LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight);
-            layerWindow->setExclusiveZone(-1);
-            layerWindow->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-            layerWindow->setDesiredSize(QSize(0, 0));
-        }
-
-    }
-
-    void setRemaining(int remaining) {
-        m_remaining = remaining;
-        update();
-    }
-
-  protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setCompositionMode(QPainter::CompositionMode_Source);
-        painter.fillRect(rect(), Qt::transparent);
-        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-        const int minDim = std::max(1, std::min(width(), height()));
-        const int maxDiameter = std::max(64, std::min(280, minDim - 32));
-        const int diameter = std::clamp(minDim / 5, 64, maxDiameter);
-        const QPoint center = rect().center();
-        const QRectF badge(center.x() - diameter / 2.0, center.y() - diameter / 2.0, diameter, diameter);
-        const QString text = QString::number(m_remaining);
-
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, 150));
-        painter.drawEllipse(badge);
-
-        QFont font = painter.font();
-        font.setBold(true);
-        font.setPointSize(std::clamp(diameter * 52 / 100, 42, 128));
-        painter.setFont(font);
-        painter.setPen(QColor(0, 0, 0, 180));
-        painter.drawText(badge.translated(0, diameter * 0.04), Qt::AlignCenter, text);
-        painter.setPen(QColor(255, 255, 255, 245));
-        painter.drawText(badge, Qt::AlignCenter, text);
-    }
-
-  private:
-    int m_remaining = 0;
-};
-
-constexpr auto COUNTDOWN_SERVICE = "org.hyprcapture.RecordingCountdown";
-constexpr auto COUNTDOWN_PATH = "/org/hyprcapture/RecordingCountdown";
-constexpr auto COUNTDOWN_INTERFACE = "org.hyprcapture.RecordingCountdown";
-
-void cancelRecordingCountdown() {
-    const auto message = QDBusMessage::createMethodCall(QString::fromLatin1(COUNTDOWN_SERVICE), QString::fromLatin1(COUNTDOWN_PATH),
-                                                       QString::fromLatin1(COUNTDOWN_INTERFACE), QStringLiteral("Cancel"));
-    QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
-}
-
-class RecordingCountdownController final : public QDBusVirtualObject {
-  public:
-    RecordingCountdownController(QString requestPath, int seconds)
-        : m_requestPath(std::move(requestPath)), m_remaining(std::clamp(seconds, 1, MAX_RECORD_COUNTDOWN_SECONDS)) {
-        for (QScreen* screen : QGuiApplication::screens()) {
-            if (screen)
-                m_displays.push_back(std::make_unique<RecordingCountdownDisplay>(screen));
-        }
-        if (m_displays.empty())
-            m_displays.push_back(std::make_unique<RecordingCountdownDisplay>(QGuiApplication::primaryScreen()));
-        connect(&m_timer, &QTimer::timeout, this, [this] { advance(); });
-        m_timer.setInterval(1000);
-    }
-
-    QString introspect(const QString&) const override {
-        return QStringLiteral("<interface name=\"org.hyprcapture.RecordingCountdown\"><method name=\"Cancel\"/></interface>");
-    }
-
-    bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override {
-        if (message.interface() != QLatin1String(COUNTDOWN_INTERFACE) || message.member() != QStringLiteral("Cancel"))
-            return false;
-        m_cancelled = true;
-        m_timer.stop();
-        QFile::remove(m_requestPath);
-        for (auto& display : m_displays)
-            display->hide();
-        connection.send(message.createReply());
-        qApp->quit();
-        return true;
-    }
-
-    bool start() {
-        auto bus = QDBusConnection::sessionBus();
-        if (!bus.registerVirtualObject(QString::fromLatin1(COUNTDOWN_PATH), this) ||
-            !bus.registerService(QString::fromLatin1(COUNTDOWN_SERVICE))) {
-            QFile::remove(m_requestPath);
-            return false;
-        }
-        for (auto& display : m_displays) {
-            display->setRemaining(m_remaining);
-            display->show();
-            display->raise();
-        }
-        m_timer.start();
-        return true;
-    }
-
-  private:
-    void advance() {
-        --m_remaining;
-        if (m_remaining <= 0) {
-            startRecording();
-            return;
-        }
-        for (auto& display : m_displays)
-            display->setRemaining(m_remaining);
-    }
-
-    void startRecording() {
-        m_timer.stop();
-        for (auto& display : m_displays)
-            display->hide();
-        qApp->processEvents(QEventLoop::ExcludeUserInputEvents);
-        QTimer::singleShot(120, this, [this] {
-            if (m_cancelled)
-                return;
-            const auto result = dispatchRecordingStart(m_requestPath);
-            if (!result.success)
-                QFile::remove(m_requestPath);
-            qApp->quit();
-        });
-    }
-
-    QString m_requestPath;
-    bool    m_cancelled = false;
-    int     m_remaining = 0;
-    QTimer  m_timer;
-    std::vector<std::unique_ptr<RecordingCountdownDisplay>> m_displays;
-};
-
-bool isTrustedRecordingResultPath(const QString& path, const hyprcapture::CaptureDefaults& defaults) {
-    const QFileInfo info(path);
-    if (path.isEmpty() || !info.exists() || !info.isFile() || !info.isReadable() || info.ownerId() != geteuid())
-        return false;
-
-    const QByteArray native = QFile::encodeName(info.canonicalFilePath());
-    struct stat      st {};
-    if (native.isEmpty() || stat(native.constData(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0022) != 0)
-        return false;
-
-    const QString recordRoot = QString::fromStdString(hyprcapture::expandUserPath(defaults.recordSaveDir).string());
-    return trustedDirectory(recordRoot) && pathIsUnderDirectory(path, recordRoot);
-}
-
-bool isTrustedRecordingOutputPath(const QString& path, const hyprcapture::CaptureDefaults& defaults) {
-    const QFileInfo info(path);
-    if (path.isEmpty() || !info.isAbsolute() || info.fileName().isEmpty() || info.fileName() == QLatin1String(".") || info.fileName() == QLatin1String(".."))
-        return false;
-    const QString recordRoot = QString::fromStdString(hyprcapture::expandUserPath(defaults.recordSaveDir).string());
-    if (!trustedDirectory(recordRoot))
-        return false;
-
-    const QString rootCanonical = QFileInfo(recordRoot).canonicalFilePath();
-    const QString parentCanonical = QFileInfo(info.absolutePath()).canonicalFilePath();
-    return !rootCanonical.isEmpty() && !parentCanonical.isEmpty() &&
-        (parentCanonical == rootCanonical || parentCanonical.startsWith(rootCanonical + QLatin1Char('/')));
-}
-
-int renameApngOverReservation(const QByteArray& source, const QByteArray& dest) {
-    // A successful exclusive create reserves the name against other
-    // publishers when the filesystem has neither NOREPLACE nor hard links.
-    const int reservation = open(dest.constData(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
-    if (reservation < 0) return -1;
-
-    struct stat reserved {}, current {};
-    const bool stillReserved = fstat(reservation, &reserved) == 0 && lstat(dest.constData(), &current) == 0 &&
-        reserved.st_dev == current.st_dev && reserved.st_ino == current.st_ino;
-    const int status = stillReserved ? rename(source.constData(), dest.constData()) : -1;
-    const int error = stillReserved ? errno : EEXIST;
-    if (status != 0 && stillReserved && lstat(dest.constData(), &current) == 0 &&
-        reserved.st_dev == current.st_dev && reserved.st_ino == current.st_ino)
-        unlink(dest.constData());
-    close(reservation);
-    if (status != 0) errno = error;
-    return status;
-}
-
-QString publishApng(const QString& staging, const QString& requested) {
-    const QByteArray source = QFile::encodeName(staging);
-    if (chmod(source.constData(), 0600) != 0) return {};
-    const QFileInfo target(requested);
-    for (int attempt = 0; attempt < 1000; ++attempt) {
-        const QString path = attempt == 0 ? requested : target.dir().filePath(
-            QStringLiteral("%1-%2.%3").arg(target.completeBaseName()).arg(attempt).arg(target.suffix()));
-        const QByteArray dest = QFile::encodeName(path);
-        int status = syscall(SYS_renameat2, AT_FDCWD, source.constData(), AT_FDCWD, dest.constData(), RENAME_NOREPLACE);
-        if (status < 0 && (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP)) {
-            status = link(source.constData(), dest.constData());
-            if (status < 0 && errno != EEXIST)
-                status = renameApngOverReservation(source, dest);
-        }
-        if (status == 0) return path;
-        if (errno != EEXIST) break;
-    }
-    return {};
-}
-
-QPixmap recordingThumbnailPixmap(bool showPlayButton, const hyprcapture::CaptureDefaults &defaults) {
-    const QSize logicalSize = hyprcapture::ui::thumbnail::maximumSize(defaults);
-    qreal dpr = 1.0;
-    for (const QScreen* screen : QGuiApplication::screens()) {
-        if (screen)
-            dpr = std::max(dpr, screen->devicePixelRatio());
-    }
-    dpr = std::clamp(dpr, qreal{1.0}, qreal{4.0});
-    QPixmap pixmap(QSize(static_cast<int>(std::ceil(logicalSize.width() * dpr)), static_cast<int>(std::ceil(logicalSize.height() * dpr))));
-    pixmap.setDevicePixelRatio(dpr);
-    pixmap.fill(Qt::transparent);
-
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::TextAntialiasing, true);
-
-    const QRectF rect(0.5, 0.5, logicalSize.width() - 1.0, logicalSize.height() - 1.0);
-    painter.setPen(QPen(QColor(235, 238, 242, 95), 1.0));
-    painter.setBrush(QColor(28, 31, 36, 238));
-    painter.drawRoundedRect(rect, 8.0, 8.0);
-
-    if (showPlayButton) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(235, 238, 242, 235));
-        const QPointF center(logicalSize.width() / 2.0, logicalSize.height() / 2.0);
-        QPolygonF play;
-        play << QPointF(center.x() - 13.0, center.y() - 18.0) << QPointF(center.x() - 13.0, center.y() + 18.0) << QPointF(center.x() + 20.0, center.y());
-        painter.drawPolygon(play);
-    }
-    return pixmap;
-}
-
 class ResultThumbnailCollection {
   public:
     ResultThumbnailCollection(const QPixmap &pixmap, const QString &path, const QString &restoreClipboardPath, const QString &deleteRoot, int timeoutMs,
@@ -466,16 +187,6 @@ class ResultThumbnailCollection {
             thumbnail->setImagePixmap(pixmap);
     }
 
-    void setTranscodeProgress(double progress) {
-        for (const auto& thumbnail : m_thumbnails)
-            thumbnail->setTranscodeProgress(progress);
-    }
-
-    void finishTranscodeProgress(bool success, int timeoutMs) {
-        for (const auto& thumbnail : m_thumbnails)
-            thumbnail->finishTranscodeProgress(success, timeoutMs);
-    }
-
   private:
     void connectSwipeSynchronization() {
         if (m_thumbnails.size() < 2)
@@ -507,321 +218,12 @@ class ResultThumbnailCollection {
     std::vector<std::unique_ptr<ResultThumbnail>> m_thumbnails;
 };
 
-// Decode exactly the first video frame without blocking the UI event loop.
-void loadRecordingFirstFrame(const QString &path, QObject *context, const hyprcapture::CaptureDefaults &defaults, std::function<void(const QPixmap &)> ready) {
-    const QString ffmpeg = hyprcapture::ui::trustedSystemProgram(QStringLiteral("ffmpeg"));
-    if (ffmpeg.isEmpty()) {
-        ready({});
-        return;
-    }
-    auto* process = new QProcess(context);
-    auto* timeout = new QTimer(process);
-    timeout->setSingleShot(true);
-    QObject::connect(timeout, &QTimer::timeout, process, [process] { process->kill(); });
-    process->setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    process->setProgram(ffmpeg);
-    const auto decodeBox = hyprcapture::ui::thumbnail::maximumSize(defaults) * 4;
-    process->setArguments(
-        {"-hide_banner", "-loglevel", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf",
-         QStringLiteral("scale=%1:%2:force_original_aspect_ratio=decrease").arg(std::max(720, decodeBox.width())).arg(std::max(480, decodeBox.height())), "-f",
-         "image2pipe", "-c:v", "png", "pipe:1"});
-    auto complete = [process, ready, defaults](bool success) {
-        QPixmap frame;
-        if (success)
-            frame.loadFromData(process->readAllStandardOutput(), "PNG");
-        if (!frame.isNull()) {
-            QPixmap canvas = recordingThumbnailPixmap(false, defaults);
-            QPainter painter(&canvas);
-            painter.setRenderHint(QPainter::SmoothPixmapTransform);
-            const QSizeF bounds = canvas.deviceIndependentSize();
-            const QSizeF size = QSizeF(frame.size()).scaled(bounds, Qt::KeepAspectRatio);
-            painter.drawPixmap(QRectF(QPointF((bounds.width() - size.width()) / 2, (bounds.height() - size.height()) / 2), size), frame, frame.rect());
-            painter.end();
-            frame = canvas;
-        }
-        ready(frame);
-        process->deleteLater();
-    };
-    QObject::connect(process, &QProcess::finished, context, [complete](int code, QProcess::ExitStatus status) {
-        complete(code == 0 && status == QProcess::NormalExit);
-    });
-    QObject::connect(process, &QProcess::errorOccurred, context, [complete](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart)
-            complete(false);
-    });
-    process->start();
-    timeout->start(15000);
-}
-
-int showRecordingPending(const hyprcapture::CaptureDefaults& defaults, const QString& path, const QString& socketPath) {
-    const QByteArray nativeSocket = QFile::encodeName(socketPath);
-    struct stat socketStat {};
-    if (!defaults.showThumbnail || !QFileInfo(socketPath).isAbsolute() ||
-        !trustedDirectory(QFileInfo(socketPath).absolutePath()) ||
-        lstat(nativeSocket.constData(), &socketStat) != 0 || !S_ISSOCK(socketStat.st_mode) || socketStat.st_uid != geteuid())
-        return 1;
-    ResultThumbnailCollection thumbnails(recordingThumbnailPixmap(false, defaults), path, {}, {}, 0, true,
-                                         thumbnailScreens(QString::fromStdString(defaults.thumbnailMonitor)), defaults);
-    thumbnails.setTranscodeProgress(-1.0);
-    QLocalSocket socket;
-    QTimer poll;
-    QTimer watchdog;
-    watchdog.setSingleShot(true);
-    QByteArray response;
-    QObject::connect(&watchdog, &QTimer::timeout, qApp, &QApplication::quit);
-    QObject::connect(&socket, &QLocalSocket::errorOccurred, qApp, [](QLocalSocket::LocalSocketError error) {
-        if (error != QLocalSocket::PeerClosedError)
-            qApp->quit();
-    });
-    QObject::connect(&socket, &QLocalSocket::readyRead, qApp, [&] {
-        response += socket.readAll();
-        if (!response.contains('\n'))
-            return;
-        const auto state = QJsonDocument::fromJson(response).object();
-        if (state.value("phase").toString() != "finalizing" || state.value("output").toString() != path) {
-            qApp->quit();
-            return;
-        }
-        thumbnails.show();
-        watchdog.start(3000);
-    });
-    QObject::connect(&poll, &QTimer::timeout, qApp, [&] {
-        if (socket.state() != QLocalSocket::UnconnectedState)
-            return;
-        response.clear();
-        socket.connectToServer(socketPath, QIODevice::ReadOnly);
-    });
-    poll.start(100);
-    watchdog.start(3000);
-    socket.connectToServer(socketPath, QIODevice::ReadOnly);
-    return qApp->exec();
-}
-
-int showRecordingResult(const hyprcapture::CaptureDefaults& defaults, const QString& path) {
-    if (!isTrustedRecordingResultPath(path, defaults))
-        return 1;
-
-    const QString canonicalPath = QFileInfo(path).canonicalFilePath();
-    QString       restoreClipboardPath;
-    if (defaults.clipboard && defaults.showThumbnail)
-        restoreClipboardPath = hyprcapture::ui::saveClipboardSnapshot();
-
-    if (defaults.clipboard)
-        hyprcapture::ui::copyFileUrlToClipboard(canonicalPath, restoreClipboardPath);
-
-    if (!defaults.showThumbnail) {
-        hyprcapture::ui::discardClipboardSnapshot(restoreClipboardPath);
-        return 0;
-    }
-
-    const QString deleteRoot = QString::fromStdString(hyprcapture::expandUserPath(defaults.recordSaveDir).string());
-    ResultThumbnailCollection thumbnails(recordingThumbnailPixmap(true, defaults), canonicalPath, restoreClipboardPath, deleteRoot,
-                                         static_cast<int>(defaults.thumbnailTimeoutMs), true,
-                                         thumbnailScreens(QString::fromStdString(defaults.thumbnailMonitor)), defaults);
-    thumbnails.setTranscodeProgress(-1.0);
-    thumbnails.show();
-    QObject decoderContext;
-    loadRecordingFirstFrame(canonicalPath, &decoderContext, defaults, [&](const QPixmap &frame) {
-        if (!frame.isNull())
-            thumbnails.setImagePixmap(frame);
-        thumbnails.finishTranscodeProgress(true, static_cast<int>(defaults.thumbnailTimeoutMs));
-    });
-    return qApp->exec();
-}
-
-void reportTranscodeFailure(const hyprcapture::CaptureDefaults& defaults, const QString& inputPath, const QString& reason) {
-    const QString message = QStringLiteral("APNG conversion failed: %1. Recording retained at: %2").arg(reason, inputPath);
-    qWarning().noquote() << message;
-    hyprcapture::ui::showNotification(QStringLiteral("APNG conversion failed"), message, {}, 1000);
-}
-
-struct TranscodeState {
-    QString stagingPath;
-    QProcess* process = nullptr;
-    std::unique_ptr<ResultThumbnailCollection> thumbnails;
-    QByteArray stdoutBuffer;
-    QByteArray stderrBuffer;
-    QString inputPath;
-    QString outputPath;
-    QString restoreClipboardPath;
-    hyprcapture::CaptureDefaults defaults;
-    int durationMs = 1;
-
-    ~TranscodeState() { discardStaging(); }
-
-    void discardStaging() {
-        if (!stagingPath.isEmpty())
-            QFile::remove(std::exchange(stagingPath, {}));
-    }
-};
-
-void updateTranscodeProgress(const std::shared_ptr<TranscodeState>& state) {
-    if (!state || !state->process)
-        return;
-
-    state->stdoutBuffer += state->process->readAllStandardOutput();
-    while (true) {
-        const int newline = state->stdoutBuffer.indexOf('\n');
-        if (newline < 0)
-            break;
-
-        const QByteArray line = state->stdoutBuffer.left(newline).trimmed();
-        state->stdoutBuffer.remove(0, newline + 1);
-        const int separator = line.indexOf('=');
-        if (separator <= 0)
-            continue;
-
-        const QByteArray key = line.left(separator);
-        const QByteArray value = line.mid(separator + 1);
-        double progress = -1.0;
-        if (key == "out_time_us" || key == "out_time_ms") {
-            bool ok = false;
-            const qlonglong micros = value.toLongLong(&ok);
-            if (ok && state->durationMs > 0)
-                progress = static_cast<double>(micros) / (static_cast<double>(state->durationMs) * 1000.0);
-        } else if (key == "progress" && value == "end") {
-            progress = 1.0;
-        }
-
-        if (progress >= 0.0 && state->thumbnails)
-            state->thumbnails->setTranscodeProgress(std::clamp(progress, 0.0, 1.0));
-    }
-}
-
-int showRecordingTranscode(const hyprcapture::CaptureDefaults& defaults, const QString& inputPath, const QString& outputPath, bool preserveAlpha, int durationMs) {
-    if (!isTrustedRecordingResultPath(inputPath, defaults) || !isTrustedRecordingOutputPath(outputPath, defaults))
-        return 1;
-
-    const QString ffmpeg = hyprcapture::ui::trustedSystemProgram(QStringLiteral("ffmpeg"));
-    if (ffmpeg.isEmpty()) {
-        reportTranscodeFailure(defaults, inputPath, QStringLiteral("ffmpeg is unavailable"));
-        return 1;
-    }
-
-    const QString canonicalInput = QFileInfo(inputPath).canonicalFilePath();
-    const QString cleanOutput = QDir::cleanPath(outputPath);
-    const QString deleteRoot = QString::fromStdString(hyprcapture::expandUserPath(defaults.recordSaveDir).string());
-
-    auto state = std::make_shared<TranscodeState>();
-    state->inputPath = canonicalInput;
-    state->outputPath = cleanOutput;
-    auto stagingName = QFile::encodeName(QFileInfo(cleanOutput).dir().filePath(QStringLiteral(".hyprcapture-apng-XXXXXX.apng")));
-    // Always create a named file. Publishing an anonymous O_TMPFILE would
-    // itself require a hard link before FFmpeg could open the staging path.
-    const int stagingFd = mkostemps(stagingName.data(), sizeof(".apng") - 1, O_CLOEXEC);
-    if (stagingFd < 0) {
-        reportTranscodeFailure(defaults, canonicalInput, QStringLiteral("could not create a private transcode file"));
-        return 1;
-    }
-    close(stagingFd);
-    state->stagingPath = QFile::decodeName(stagingName);
-    const auto stagingOutput = state->stagingPath;
-    state->defaults = defaults;
-    state->durationMs = std::max(1, durationMs);
-
-    if (defaults.clipboard && defaults.showThumbnail)
-        state->restoreClipboardPath = hyprcapture::ui::saveClipboardSnapshot();
-
-    if (defaults.showThumbnail) {
-        state->thumbnails =
-            std::make_unique<ResultThumbnailCollection>(recordingThumbnailPixmap(false, defaults), cleanOutput, state->restoreClipboardPath, deleteRoot, 0,
-                                                        true, thumbnailScreens(QString::fromStdString(defaults.thumbnailMonitor)), defaults);
-        state->thumbnails->setTranscodeProgress(0.0);
-        state->thumbnails->show();
-    }
-
-    state->process = new QProcess(qApp);
-    state->process->setProgram(ffmpeg);
-    state->process->setArguments({QStringLiteral("-hide_banner"),
-                                  QStringLiteral("-loglevel"),
-                                  QStringLiteral("error"),
-                                  QStringLiteral("-nostdin"),
-                                  QStringLiteral("-y"),
-                                  QStringLiteral("-progress"),
-                                  QStringLiteral("pipe:1"),
-                                  QStringLiteral("-i"),
-                                  canonicalInput,
-                                  QStringLiteral("-an"),
-                                  QStringLiteral("-c:v"),
-                                  QStringLiteral("apng"),
-                                  QStringLiteral("-pix_fmt"),
-                                  preserveAlpha ? QStringLiteral("rgba") : QStringLiteral("rgb24"),
-                                  QStringLiteral("-pred"),
-                                  QStringLiteral("none"),
-                                  QStringLiteral("-plays"),
-                                  QStringLiteral("0"),
-                                  QStringLiteral("-r"),
-                                  QString::number(APNG_TRANSCODE_FPS),
-                                  stagingOutput});
-    state->process->setProcessEnvironment(hyprcapture::ui::trustedProcessEnvironment());
-    state->process->setProcessChannelMode(QProcess::SeparateChannels);
-
-    QObject::connect(state->process, &QProcess::readyReadStandardOutput, qApp, [state] {
-        updateTranscodeProgress(state);
-    });
-    QObject::connect(state->process, &QProcess::readyReadStandardError, qApp, [state] {
-        state->stderrBuffer += state->process->readAllStandardError();
-        constexpr qsizetype maxErrorBytes = 16 * 1024;
-        if (state->stderrBuffer.size() > maxErrorBytes)
-            state->stderrBuffer = state->stderrBuffer.right(maxErrorBytes);
-    });
-    QObject::connect(state->process, &QProcess::finished, qApp, [state, stagingOutput](int exitCode, QProcess::ExitStatus exitStatus) {
-        updateTranscodeProgress(state);
-        const QFileInfo output(stagingOutput);
-        const bool encoded = exitStatus == QProcess::NormalExit && exitCode == 0 && output.isFile() && output.size() > 0;
-        const auto published = encoded ? publishApng(stagingOutput, state->outputPath) : QString{};
-        state->discardStaging();
-
-        if (!published.isEmpty()) {
-            state->outputPath = published;
-            QFile::remove(state->inputPath);
-            if (state->defaults.clipboard)
-                hyprcapture::ui::copyFileUrlToClipboard(state->outputPath, state->restoreClipboardPath);
-            if (state->thumbnails) {
-                state->thumbnails->setOutputPath(published);
-                state->thumbnails->setTranscodeProgress(1.0);
-                loadRecordingFirstFrame(state->outputPath, qApp, state->defaults, [state](const QPixmap &frame) {
-                    state->thumbnails->setImagePixmap(frame.isNull() ? recordingThumbnailPixmap(true, state->defaults) : frame);
-                    state->thumbnails->finishTranscodeProgress(true, static_cast<int>(state->defaults.thumbnailTimeoutMs));
-                });
-            } else {
-                qApp->quit();
-            }
-            return;
-        }
-
-        reportTranscodeFailure(state->defaults, state->inputPath, encoded ? QStringLiteral("could not publish the converted recording")
-                                                                             : QStringLiteral("ffmpeg did not produce a complete output"));
-        if (state->thumbnails) {
-            state->thumbnails->finishTranscodeProgress(false, state->defaults.thumbnailTimeoutMs > 0 ? static_cast<int>(state->defaults.thumbnailTimeoutMs) : 5000);
-        } else {
-            hyprcapture::ui::discardClipboardSnapshot(state->restoreClipboardPath);
-            qApp->exit(1);
-        }
-    });
-
-    state->process->start();
-    if (!state->process->waitForStarted(1000)) {
-        state->discardStaging();
-        reportTranscodeFailure(defaults, canonicalInput, state->process->errorString());
-        hyprcapture::ui::discardClipboardSnapshot(state->restoreClipboardPath);
-        if (state->thumbnails)
-            state->thumbnails->finishTranscodeProgress(false, 5000);
-        else
-            return 1;
-    }
-
-    return qApp->exec();
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
     // This standalone helper owns its process policy, before Qt starts threads.
-    // FFmpeg transcodes and every temporary/thumbnail writer inherit it.
+    // Every temporary/thumbnail writer inherits it.
     umask(0077);
-    if (argc > 1 && (std::string_view(argv[1]) == "--sound-meter" || std::string_view(argv[1]) == "--sound-list" || std::string_view(argv[1]) == "--sound-capture" || std::string_view(argv[1]) == "--sound-finalize"))
-        return hyprcapture::audio::runHelper(argc, argv);
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
 #if LAYERSHELLQTINTERFACE_ENABLE_DEPRECATED_SINCE(6, 6)
     LayerShellQt::Shell::useLayerShell();
@@ -871,30 +273,6 @@ int main(int argc, char** argv) {
         {"filename-template", "Filename strftime template with {window_class}/{window_title}.", "template", "Screenshot-%Y-%m-%d-%H%M%S.png"},
         {"notification-title-template", "Screenshot notification title template.", "template", "Screenshot captured"},
         {"notification-body-template", "Screenshot notification body template.", "template", "Saved {filename} ({window_title})"},
-        {"record-save-dir", "Recording save directory.", "path", "$XDG_VIDEOS_DIR/Screenrecords"},
-        {"record-filename-template", "Recording filename strftime template.", "template", "Recording-%Y-%m-%d-%H%M%S.mp4"},
-        {"record-format", "Recording format.", "format", "mp4"},
-        {"record-transparent-format", "Transparent window recording container format.", "format", "webm"},
-        {"record-audio-echo-cancellation", "Microphone AEC: -1 auto, 0 off, 1 on.", "policy", "-1"},
-        {"record-audio-echo-backend", "AEC backend: cpu or experimental npu.", "backend", "cpu"},
-        {"record-audio-mix", "Audio mixing preset.", "preset", "voice-priority"},
-        {"record-audio-system-gain", "System gain in dB.", "dB", "0"},
-        {"record-audio-mic-gain", "Mic gain in dB.", "dB", "0"},
-        {"record-audio", "Recording sound: off, system, microphone, mix.", "mode", "off"},
-        {"record-audio-output", "Sound source: auto, default, output device, or window:<address>.", "source", "auto"},
-        {"record-audio-input", "Microphone source.", "device", "default"},
-        {"record-codec", "Recording codec.", "codec", "auto"},
-        {"record-transparent-codec", "Transparent window recording codec.", "codec", "auto"},
-        {"record-solid-alpha", "Keep alpha outside follow-system/white/black window recording content when supported.", "0|1", "0"},
-        {"record-preset", "Recording preset.", "preset", "veryfast"},
-        {"record-gsr-flags", "Extra gpu-screen-recorder flags.", "flags", ""},
-        {"record-window-backend", "Window recording backend.", "backend", "compositor"},
-        {"record-fps", "Recording FPS.", "fps", "30"},
-        {"record-fps-options", "Recording FPS choices.", "fps-list", "15 24 30 60"},
-        {"record-window-fps-limit", "Window recording FPS cap.", "fps", "12"},
-        {"record-window-real-bg-fps-limit", "Real background window recording FPS cap.", "fps", "8"},
-        {"record-max-seconds", "Recording max seconds.", "seconds", "0"},
-        {"record-countdown-seconds", "Recording start countdown seconds.", "seconds", "0"},
         {"thumbnail-timeout-ms", "Thumbnail timeout.", "ms", "5000"},
         {"thumbnail-monitor", "Thumbnail monitor: active, primary, all, or output name.", "monitor", "active"},
         {"thumbnail-max-width", "Result thumbnail max width.", "value", "180"},
@@ -919,13 +297,6 @@ int main(int argc, char** argv) {
         {"thumbnail-window", "Show a normal thumbnail window for an image path.", "path"},
         {"thumbnail-target", "Path opened or deleted by a thumbnail preview.", "path"},
         {"thumbnail-drag-target", "File representation used for dragging.", "path"},
-        {"record-countdown-request", "Show an input-transparent recording countdown for a private request file.", "path"},
-        {"recording-result", "Handle a completed recording result.", "path"},
-        {"recording-pending-socket", "Watch recording finalization state.", "path"},
-        {"recording-transcode-input", "Transcode an intermediate recording input.", "path"},
-        {"recording-transcode-output", "Transcode output path.", "path"},
-        {"recording-transcode-alpha", "Preserve alpha while transcoding.", "0|1", "0"},
-        {"recording-transcode-duration-ms", "Expected transcode duration.", "ms", "1"},
         {"thumbnail-delete-root", "Directory where thumbnail files may be deleted.", "path"},
         {"restore-clipboard", "Clipboard snapshot to restore when deleting the thumbnail image.", "path"},
         {"ocr-api-url", "PaddleOCR HTTP endpoint URL.", "url", ""},
@@ -937,8 +308,6 @@ int main(int argc, char** argv) {
         {"ocr-output", "Custom OCR output: text or json.", "format", "text"},
         {"ocr-timeout", "OCR deadline in seconds.", "seconds", "30"},
         {"quick", "Capture immediately."},
-        {"record", "Use the overlay to start a compositor-side recording."},
-        {"record-active", "Show recording controls as active."},
     });
     parser.process(app);
     hyprcapture::ui::installUiTranslations(parser.value("language"));
@@ -1093,31 +462,6 @@ int main(int argc, char** argv) {
     defaults.filenameTemplate = parser.value("filename-template").toStdString();
     defaults.notificationTitleTemplate = parser.value("notification-title-template").toStdString();
     defaults.notificationBodyTemplate = parser.value("notification-body-template").toStdString();
-    defaults.recordSaveDir = parser.value("record-save-dir").toStdString();
-    defaults.recordFilenameTemplate = parser.value("record-filename-template").toStdString();
-    defaults.recordFormat = parser.value("record-format").toStdString();
-    defaults.recordTransparentFormat = parser.value("record-transparent-format").toStdString();
-    defaults.recordAudioEchoCancellation = std::clamp(parser.value("record-audio-echo-cancellation").toInt(), -1, 1);
-    defaults.recordAudioEchoBackend = parser.value("record-audio-echo-backend") == "npu" ? "npu" : "cpu";
-    defaults.recordAudioMix = parser.value("record-audio-mix").toStdString();
-    if (defaults.recordAudioMix != "manual" && defaults.recordAudioMix != "auto-balance" && defaults.recordAudioMix != "voice-priority") defaults.recordAudioMix = "voice-priority";
-    defaults.recordAudioSystemGain = std::clamp(parser.value("record-audio-system-gain").toInt(), -61, 24);
-    defaults.recordAudioMicGain = std::clamp(parser.value("record-audio-mic-gain").toInt(), -61, 24);
-    defaults.recordAudio = hyprcapture::parseRecordAudio(parser.value("record-audio").toStdString());
-    defaults.recordAudioOutput = parser.value("record-audio-output").toStdString();
-    defaults.recordAudioInput = parser.value("record-audio-input").toStdString();
-    defaults.recordCodec = parser.value("record-codec").toStdString();
-    defaults.recordTransparentCodec = parser.value("record-transparent-codec").toStdString();
-    defaults.recordSolidAlpha = flagValue(parser, "record-solid-alpha", defaults.recordSolidAlpha);
-    defaults.recordPreset = parser.value("record-preset").toStdString();
-    defaults.recordGsrFlags = parser.value("record-gsr-flags").toStdString();
-    defaults.recordWindowBackend = hyprcapture::parseRecordWindowBackend(parser.value("record-window-backend").toStdString(), defaults.recordWindowBackend);
-    defaults.recordFps = boundedInt(parser.value("record-fps"), defaults.recordFps, 1, 240);
-    defaults.recordFpsOptions = parser.value("record-fps-options").toStdString();
-    defaults.recordWindowFpsLimit = boundedInt(parser.value("record-window-fps-limit"), defaults.recordWindowFpsLimit, 0, 240);
-    defaults.recordWindowRealBgFpsLimit = boundedInt(parser.value("record-window-real-bg-fps-limit"), defaults.recordWindowRealBgFpsLimit, 0, 240);
-    defaults.recordMaxSeconds = boundedInt(parser.value("record-max-seconds"), defaults.recordMaxSeconds, 0, 24 * 60 * 60);
-    defaults.recordCountdownSeconds = boundedInt(parser.value("record-countdown-seconds"), defaults.recordCountdownSeconds, 0, MAX_RECORD_COUNTDOWN_SECONDS);
     defaults.thumbnailTimeoutMs = boundedInt(parser.value("thumbnail-timeout-ms"), defaults.thumbnailTimeoutMs, 0, MAX_THUMBNAIL_TIMEOUT_MS);
     defaults.thumbnailMonitor = parser.value("thumbnail-monitor").toStdString();
     hyprcapture::ui::thumbnail::readStyleOptions(parser, defaults);
@@ -1126,33 +470,8 @@ int main(int argc, char** argv) {
     defaults.watermarkWidth = parser.value("watermark-width").toStdString();
     defaults.watermarkOffset = parser.value("watermark-offset").toStdString();
 
-    if (hasArgument(argc, argv, "--record-countdown-request")) {
-        const QString requestPath = parser.value("record-countdown-request");
-        if (!hyprcapture::ui::isPrivateRuntimeFile(requestPath, MAX_RECORD_REQUEST_BYTES))
-            return 1;
-        RecordingCountdownController countdown(requestPath, defaults.recordCountdownSeconds);
-        if (!countdown.start())
-            return 1;
-        return app.exec();
-    }
-
-    if (hasArgument(argc, argv, "--recording-transcode-input"))
-        return showRecordingTranscode(defaults,
-                                      parser.value("recording-transcode-input"),
-                                      parser.value("recording-transcode-output"),
-                                      flagValue(parser, "recording-transcode-alpha", false),
-                                      boundedInt(parser.value("recording-transcode-duration-ms"), 1, 1, 24 * 60 * 60 * 1000));
-
-    if (hasArgument(argc, argv, "--recording-pending-socket"))
-        return showRecordingPending(defaults, parser.value("recording-result"), parser.value("recording-pending-socket"));
-
-    if (hasArgument(argc, argv, "--recording-result"))
-        return showRecordingResult(defaults, parser.value("recording-result"));
-
     QString sessionJson = parser.value("session-json");
     QString sessionPath = parser.value("session-json-file");
-    // The snapshot must already be frozen before dismissing any countdown.
-    cancelRecordingCountdown();
     if (!sessionPath.isEmpty()) {
         QFile file(sessionPath);
         const bool loaded = hyprcapture::ui::isPrivateRuntimeFile(sessionPath, MAX_SESSION_JSON_BYTES) && file.open(QIODevice::ReadOnly);
@@ -1164,7 +483,7 @@ int main(int argc, char** argv) {
     hyprcapture::ui::traceTiming(QStringLiteral("ui.session_loaded"));
 
     const bool quick = parser.isSet("quick");
-    CaptureOverlay overlay(defaults, quick, parser.isSet("record"), parser.isSet("record-active"), sessionJson);
+    CaptureOverlay overlay(defaults, quick, sessionJson);
     const auto     overlayScope = overlay.overlayScope();
 
     std::vector<std::unique_ptr<CaptureOverlay>> extraOverlays;
