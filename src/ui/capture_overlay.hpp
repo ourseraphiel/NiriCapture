@@ -41,8 +41,6 @@ class AnnotationEditor;
 namespace hyprcapture::ui {
 struct ClipboardSnapshotData;
 class ScrollCaptureController;
-class HdrBackdrop;
-class HdrUpload;
 }
 
 class CaptureOverlay final : public QMainWindow {
@@ -86,15 +84,10 @@ class CaptureOverlay final : public QMainWindow {
     struct MonitorArtifact {
         QRect   logicalGeometry;
         QImage  image;
-        QImage  hdrImage;
-        std::shared_ptr<hyprcapture::ui::HdrUpload> hdrUpload;
-        float   referenceNits = 203;
         QImage  cursorImage;
-        QImage  hdrCursorImage;
         QString name;
         int     transform = 0;
         bool    focused = false;
-        bool    hdrActive = false;
         std::optional<int> workspaceWindowCount;
         QString singleWorkspaceWindowClass;
         QString singleWorkspaceWindowTitle;
@@ -112,9 +105,7 @@ class CaptureOverlay final : public QMainWindow {
         double  roundingPower = 2.0;
         double  borderSize = 0.0;
         QImage  image;
-        QImage  hdrImage;
         QImage  realBackground;
-        QImage  hdrRealBackground;
         bool    realBackgroundAttempted = false;
         QString address;
         QString title;
@@ -124,33 +115,7 @@ class CaptureOverlay final : public QMainWindow {
         bool    fullscreen = false;
     };
 
-    void prepareHdrBackdrops();
-    void queuePqBackdrop(const QRect& geometry);
-    bool hdrStartupBlocked();
-    void updateHdrEditBackdrop();
-    void updateHdrEditPresentation();
-    bool canKeepHdrDesktopInEditor() const;
-    bool hasHdrBackdrop(const MonitorArtifact& artifact) const;
-    struct HdrMonitorBackdrop {
-        QRect geometry;
-        std::unique_ptr<hyprcapture::ui::HdrBackdrop> surface;
-        bool fp16Submitted = false, pqQueued = false;
-    };
-    std::vector<HdrMonitorBackdrop> m_hdrBackdrops;
-    std::shared_ptr<void> m_hdrNativeWarmup;
-    QTimer* m_hdrStartupTimer = nullptr;
-    bool m_hdrStartupWaiting = false;
-    std::chrono::steady_clock::time_point m_hdrStartupDeadline{};
     friend class InPlaceEditorTest;
-    std::unique_ptr<hyprcapture::ui::HdrBackdrop> m_hdrEditBackdrop;
-    std::unique_ptr<hyprcapture::ui::HdrBackdrop> m_hdrEditCompositeBackdrop;
-    qint64 m_hdrEditCacheKey = 0;
-    qint64 m_hdrCompositeBaseKey = 0;
-    QRegion m_hdrCompositePendingDamage;
-    qint64 m_hdrEditPqCacheKey = 0;
-    QThreadPool* m_hdrEditPreviewPool = nullptr;
-    bool m_hdrEditPreviewBusy = false;
-    bool m_hdrEditPreviewDirty = false;
     void buildToolbar();
     void initializeOverlay(const QRect& overlayGeometry);
     bool requestActivation();
@@ -178,41 +143,29 @@ class CaptureOverlay final : public QMainWindow {
     void beginScrollCapture();
     void refreshInPlaceImage();
     QImage scrollWindowBackground(const QImage& frame, const QRect& geometry);
-    QImage renderScrollResultImage(bool hdr = false);
+    QImage renderScrollResultImage();
     void leaveInPlaceEdit();
     void exportInPlaceImage();
     void pinInPlaceImage();
     void cancelCapture();
     void renderAndSaveCapture();
     void saveImage(const QImage& image,
-                   const QImage& hdrImage,
                    hyprcapture::ui::ClipboardSnapshotData clipboardSnapshot,
                    const QString& outputPath,
                    const QString& restoreClipboardPath,
                    bool thumbnailStarted,
                    hyprcapture::CaptureMode mode,
                    hyprcapture::FilenameMetadata filenameMetadata);
-    QImage renderResultImage(bool hdr = false);
+    QImage renderResultImage();
     QImage renderFallbackMonitor(const QScreen* screen) const;
-    QImage renderDesktopRectAtDisplayResolution(const QRect& globalRect, bool hdr = false) const;
+    QImage renderDesktopRectAtDisplayResolution(const QRect& globalRect) const;
     void paintDesktop(QPainter& painter, const QRect& target) const;
-    static void paintCursorSnapshot(QPainter& painter, const QRect& outputRect, const QRect& globalRect, bool hdr,
+    static void paintCursorSnapshot(QPainter& painter, const QRect& outputRect, const QRect& globalRect,
                                     const std::vector<MonitorArtifact>& monitors, bool includeCursor);
-    static QImage renderDesktopSnapshot(const QRect& globalRect, bool hdr, std::span<const MonitorArtifact> monitors,
-                                        bool hasHdrScreen, bool includeCursor);
-    std::function<QImage()> windowResultRenderer(const WindowArtifact& window, bool hdr) const;
-    std::function<QImage()> hdrResultRenderer() const;
-    void queueHdrEditBase();
-    void startHdrEditBase();
-    void invalidateHdrEditBase();
-    quint64 m_hdrBaseGeneration = 0;
-    bool m_hdrBasePending = false;
-    bool m_hdrBaseRunning = false;
-    bool m_hdrBaseFailed = false;
-    std::function<QImage()> m_hdrBaseLatest;
+    static QImage renderDesktopSnapshot(const QRect& globalRect, std::span<const MonitorArtifact> monitors,
+                                        bool includeCursor);
+    std::function<QImage()> windowResultRenderer(const WindowArtifact& window) const;
     bool m_firstEditorPaintPending = false;
-    bool m_hdrExportPending = false;
-    std::shared_ptr<std::atomic_bool> m_hdrBaseCancelled;
     QRect normalizedSelection() const;
     QRect captureRectForMode() const;
     QRect fullscreenCaptureRect() const;
@@ -262,7 +215,7 @@ class CaptureOverlay final : public QMainWindow {
     bool windowCaptureAvailable() const;
     void updateStatus();
     void relayoutToolbar();
-    void showThumbnail(const QString& previewPath, const QString& targetPath, const QString& restoreClipboardPath, const QImage& hdrPreview = {}, const QImage& fullImage = {});
+    void showThumbnail(const QString& previewPath, const QString& targetPath, const QString& restoreClipboardPath);
     double overlayOpacity() const;
     void setOverlayOpacity(double opacity);
     void fadeOutThen(std::function<void()> finished);
@@ -273,8 +226,7 @@ class CaptureOverlay final : public QMainWindow {
     bool                      m_quick = false;
     bool                      m_scrolling = false;
     bool                      m_scrollResult = false;
-    QImage                    m_scrollOriginal, m_scrollFirstFrame, m_scrollHdrOriginal, m_scrollSdrImage;
-    float                     m_scrollReferenceNits = 203;
+    QImage                    m_scrollOriginal, m_scrollFirstFrame, m_scrollSdrImage;
     QRect                     m_scrollGeometry;
     hyprcapture::ui::ScrollLayout m_scrollLayout;
     QString                   m_recordError;
@@ -292,8 +244,6 @@ class CaptureOverlay final : public QMainWindow {
     bool                      m_editing = false;
     AnnotationEditor*         m_editor = nullptr;
     QImage                    m_editedOutput;
-    QImage                    m_editHdrBase;
-    QImage                    m_editedHdrOutput;
     QRect                     m_editImageRect;
     bool                      m_fadeOutStarted = false;
     bool                      m_overlayActive = true;
@@ -318,10 +268,6 @@ class CaptureOverlay final : public QMainWindow {
     InlineSelect* m_fullscreenScope = nullptr;
     InlineSelect* m_windowBackground = nullptr;
     void saveRememberedSettings();
-    QWidget* m_dynamicRangeControl = nullptr;
-    QPushButton* m_sdrButton = nullptr;
-    QPushButton* m_hdrButton = nullptr;
-    bool m_hasHdrScreen = false;
     QPushButton*  m_confirmButton = nullptr;
     QLabel*      m_status = nullptr;
     QImage       m_desktopImage;

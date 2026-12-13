@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ui/hdr_backdrop.hpp"
 #include "shared/thumbnail_config.hpp"
 #include "ui/capture_output.hpp"
 #include <vector>
@@ -27,7 +26,6 @@ class ResultThumbnail final : public QWidget {
     ~ResultThumbnail() override;
     void setSaveCapture(std::shared_ptr<hyprcapture::ui::CaptureSave> capture);
     void refreshSaveActions();
-    void setHdrImage(const QImage& image);
     void setOutputPath(const QString& path);
     void setDragPath(const QString& path) { m_dragPath = path; }
     void setImagePixmap(const QPixmap& pixmap);
@@ -75,8 +73,6 @@ class ResultThumbnail final : public QWidget {
     void restoreClipboard() const;
     void startCloseTimer(int timeoutMs);
 
-    void updateHdrGeometry();
-    std::unique_ptr<hyprcapture::ui::HdrBackdrop> m_hdrBackdrop;
     hyprcapture::CaptureDefaults m_defaults;
     QPixmap m_copyPixmap;
     QPixmap m_dragPreview;

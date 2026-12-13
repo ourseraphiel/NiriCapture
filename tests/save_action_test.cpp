@@ -1,7 +1,5 @@
 #include "ui/capture_output.hpp"
 #include "ui/result_thumbnail.hpp"
-#include "ui/hdr_image.hpp"
-#include "ui/hdr_thumbnail.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QTemporaryDir>
@@ -269,47 +267,4 @@ int main(int argc, char** argv) {
     failed.defaults.saveDir = dir.path().toStdString();
     assert(failed.save());
 
-    if (hdrHeicAvailable()) {
-        CaptureSave hdr;
-        hdr.defaults = capture->defaults;
-        hdr.defaults.screenshotFormat = "heic";
-        hdr.defaults.hdrSaveSdr = true;
-        hdr.defaults.filenameTemplate = "HDR.png";
-        hdr.image = image;
-        hdr.hdrImage = sdrToHdr(image);
-        reinterpret_cast<qfloat16*>(hdr.hdrImage.scanLine(0))[0] = qfloat16(4.0f);
-        // Lossless handoff must retain pixels beyond the preview's size bound.
-        const auto transport = saveHdrThumbnail(hdr.hdrImage, true);
-        assert(!transport.isEmpty());
-        const auto restored = takeHdrThumbnail(transport, true);
-        assert(restored.size() == image.size() && !QFileInfo::exists(transport));
-        hdr.hdrImage = restored;
-        assert(hdr.save());
-        assert(QFileInfo(hdr.savedPath).size() > 0);
-        assert(QImage(QFileInfo(hdr.savedPath).absolutePath() + "/HDR.png").convertToFormat(QImage::Format_RGBA8888) == image);
-        const auto files = QDir(dir.path()).entryList(QDir::Files);
-        assert(hdr.save() && QDir(dir.path()).entryList(QDir::Files) == files);
-        // Automatic and manual export use the same encoder and SDR companion.
-        auto defaults = hdr.defaults;
-        defaults.save = true;
-        defaults.clipboard = false;
-        defaults.showThumbnail = false;
-        const auto automatic = writeCaptureOutput(image, restored, defaults, {}, dir.filePath("automatic.heic"), {});
-        assert(automatic.savedPath == dir.filePath("automatic.heic") && automatic.saveError.isEmpty());
-        QFile manualFile(hdr.savedPath), autoFile(automatic.savedPath);
-        assert(manualFile.open(QIODevice::ReadOnly) && autoFile.open(QIODevice::ReadOnly));
-        assert(manualFile.readAll() == autoFile.readAll());
-        CaptureSave hdrOnly = hdr;
-        hdrOnly.savedPath.clear();
-        hdrOnly.defaults.hdrSaveSdr = false;
-        hdrOnly.defaults.hdrDragFormat = "sdr";
-        hdrOnly.defaults.filenameTemplate = "HDR-only.png";
-        assert(hdrOnly.save());
-        assert(!QFileInfo::exists(dir.filePath("HDR-only.png")));
-        auto dragDefaults = hdrOnly.defaults;
-        dragDefaults.save = true;
-        const auto dragPath = sdrCaptureOutputPath(dragDefaults, hdrOnly.savedPath);
-        assert(QImage(dragPath).size() == image.size());
-        QFile::remove(dragPath);
-    }
 }

@@ -373,7 +373,7 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
 
     m_menuShell->hide();
 
-    // Keep source pixels independent of display scaling, rounding and native HDR.
+    // Keep source pixels independent of display scaling and rounding.
     m_copyPixmap = pixmap;
     QPixmap scaledPixmap = thumbnail::scaledPixmap(pixmap, targetScreen, thumbnail::maximumSize(m_defaults));
     scaledPixmap = thumbnail::roundedPixmap(scaledPixmap, static_cast<qreal>(m_defaults.thumbnailRounding));
@@ -472,18 +472,12 @@ void ResultThumbnail::refreshSaveActions() {
     // The quick row only offers what an unsaved capture still needs.
     m_actionRow->setVisible(!saved);
     m_saveButton->show();
-    m_saveButton->setEnabled(!saved && !m_saveCapture->image.isNull() &&
-        (m_saveCapture->defaults.screenshotFormat != "heic" || !m_saveCapture->hdrImage.isNull()));
+    m_saveButton->setEnabled(!saved && !m_saveCapture->image.isNull());
     m_quickSaveButton->setEnabled(m_saveButton->isEnabled());
     if (saved) {
         m_path = m_saveCapture->savedPath;
         m_dragPath.clear();
         m_deleteRoot = QString::fromStdString(hyprcapture::expandUserPath(m_saveCapture->defaults.saveDir).string());
-        if (m_saveCapture->defaults.screenshotFormat == "heic" && m_saveCapture->defaults.hdrDragFormat == "sdr") {
-            auto defaults = m_saveCapture->defaults;
-            defaults.save = true;
-            m_dragPath = hyprcapture::ui::sdrCaptureOutputPath(defaults, m_path);
-        }
     }
     for (auto* button : m_fileButtons) button->setEnabled(saved);
     m_deleteButton->setVisible(saved && canDeleteThumbnailPath(m_path, m_deleteRoot));
@@ -493,38 +487,7 @@ void ResultThumbnail::refreshSaveActions() {
 
 ResultThumbnail::~ResultThumbnail() = default;
 
-void ResultThumbnail::setHdrImage(const QImage& image) {
-    // The independent native HDR surface cannot participate in Qt opacity effects.
-    if (image.isNull() || m_defaults.thumbnailOpacity != 100)
-        return;
-    m_hdrBackdrop = std::make_unique<hyprcapture::ui::HdrBackdrop>(windowHandle(), true);
-    m_hdrBackdrop->setClipRect(QRect(m_card->mapTo(this, QPoint{}), m_card->size()));
-    m_hdrBackdrop->setReadyCallback([this](bool ready) {
-        if (ready) m_imageLabel->clear();
-        updateHdrGeometry();
-    });
-    const int hdrInset = static_cast<int>(m_defaults.thumbnailBorderSize); // the native HDR surface sits above Qt, so it covers only the image inside the border
-    const QRect destination = QRect(m_imageLabel->mapTo(this, QPoint{}), m_imageLabel->size()).adjusted(hdrInset, hdrInset, -hdrInset, -hdrInset);
-    const qreal radius = thumbnail::clampedRounding(destination.size(), static_cast<qreal>(m_defaults.thumbnailRounding));
-    if (!m_hdrBackdrop->setImage(image, destination, 203, radius)) {
-        m_hdrBackdrop.reset(); return;
-    }
-    if (m_hdrBackdrop->ready()) m_imageLabel->clear();
-    m_imageLabel->installEventFilter(this);
-    m_card->installEventFilter(this);
-    QTimer::singleShot(0, this, [this] { updateHdrGeometry(); });
-}
-void ResultThumbnail::updateHdrGeometry() {
-    if (m_hdrBackdrop) {
-        m_hdrBackdrop->setClipRect(QRect(m_card->mapTo(this, QPoint{}), m_card->size()));
-        const int hdrInset = static_cast<int>(m_defaults.thumbnailBorderSize);
-        m_hdrBackdrop->setGeometry(QRect(m_imageLabel->mapTo(this, QPoint{}), m_imageLabel->size()).adjusted(hdrInset, hdrInset, -hdrInset, -hdrInset));
-        m_hdrBackdrop->setVisible(isVisible());
-    }
-}
 bool ResultThumbnail::eventFilter(QObject* object, QEvent* event) {
-    if (event->type() == QEvent::Move || event->type() == QEvent::Resize || event->type() == QEvent::Show || event->type() == QEvent::Hide)
-        QTimer::singleShot(0, this, [this] { updateHdrGeometry(); });
     return QWidget::eventFilter(object, event);
 }
 
@@ -684,7 +647,6 @@ void ResultThumbnail::setMenuVisible(bool visible) {
 
 void ResultThumbnail::applyLayerSize() {
     adjustSize();
-    updateHdrGeometry();
     if (auto* layerWindow = LayerShellQt::Window::get(windowHandle()))
         layerWindow->setDesiredSize(size());
 }
@@ -789,8 +751,6 @@ void ResultThumbnail::startFileDrag() {
     auto* mimeData = new QMimeData;
     mimeData->setUrls({QUrl::fromLocalFile(dragPath)});
 
-    // The native HDR surface replaces QLabel painting, but the Qt drag icon
-    // still needs its independent SDR preview. The URI keeps the chosen format.
     const auto currentPixmap = m_dragPreview;
     if (!currentPixmap.isNull()) {
         drag->setPixmap(currentPixmap.scaled(thumbnail::maximumSize(m_defaults), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -816,7 +776,6 @@ void ResultThumbnail::leaveEvent(QEvent*) {
 void ResultThumbnail::setImagePixmap(const QPixmap& pixmap) {
     if (!m_imageLabel || pixmap.isNull())
         return;
-    m_hdrBackdrop.reset();
     m_copyPixmap = pixmap;
     m_dragPreview = thumbnail::roundedPixmap(thumbnail::scaledPixmap(pixmap, m_targetScreen, thumbnail::maximumSize(m_defaults)),
                                            static_cast<qreal>(m_defaults.thumbnailRounding));

@@ -12,9 +12,6 @@
 #include <QJsonObject>
 #include <QCoreApplication>
 #include "ui/capture_overlay.hpp"
-#include "ui/hdr_image.hpp"
-#include "ui/hdr_thumbnail.hpp"
-#include "ui/hdr_backdrop.hpp"
 #include <QColorSpace>
 
 #include "ui/clipboard_utils.hpp"
@@ -173,18 +170,8 @@ using hyprcapture::ui::traceTiming;
 using hyprcapture::ui::CaptureOutputResult;
 using hyprcapture::ui::savePng;
 using hyprcapture::ui::plannedCaptureOutputPath;
-using hyprcapture::ui::sdrCaptureOutputPath;
 using hyprcapture::ui::writeCaptureOutput;
 using hyprcapture::ui::ScopedUiTiming;
-
-void applyHdrWatermark(QImage& image, const hyprcapture::CaptureDefaults& defaults) {
-    if (image.isNull() || defaults.watermark.empty()) return;
-    QImage layer(image.size(), QImage::Format_ARGB32_Premultiplied);
-    layer.fill(Qt::transparent);
-    hyprcapture::ui::applyWatermark(layer, defaults);
-    QPainter painter(&image);
-    painter.drawImage(QPoint(0, 0), hyprcapture::ui::sdrToHdr(layer));
-}
 
 bool writePrivateTextFile(const QString& path, const QByteArray& bytes) {
     if (path.isEmpty() || bytes.isEmpty() || !hyprcapture::ui::isPrivateRuntimePath(path))
@@ -235,7 +222,7 @@ QString thumbnailTargetPath(const hyprcapture::CaptureDefaults& defaults, const 
         return plannedOutputPath;
     if (!defaults.showThumbnail)
         return {};
-    return hyprcapture::ui::runtimeFile("thumbnail-full", defaults.screenshotFormat == "heic" ? ".heic" : ".png");
+    return hyprcapture::ui::runtimeFile("thumbnail-full", ".png");
 }
 
 QString thumbnailDeleteRoot(const hyprcapture::CaptureDefaults& defaults) {
@@ -427,7 +414,6 @@ QString toolbarStyleSheet(const QPalette& palette) {
                "QPushButton:hover { background: %4; }"
                "QPushButton:checked { color: %3; background: %5; }"
                "QPushButton:pressed { color: %6; background: %7; }"
-               "#dynamicRangeControl QPushButton:checked, #dynamicRangeControl QPushButton:pressed { color: %3; background: %8; }"
                "QPushButton#captureModeButton { padding: 4px 6px; background: transparent; border: none; outline: none; }"
                "QPushButton#captureModeButton:hover { background: transparent; }"
                "QPushButton#captureModeButton:checked { background: %8; border-radius: 7px; }"
@@ -534,23 +520,16 @@ bool protocolPoint(const hyprcapture::Point& input, QPoint& point) {
     return true;
 }
 
-QImage loadRawRgba(const QString& path, int width, int height, bool topDown, qint64& remainingSessionBytes,
-                   const std::string& format = "rgba8", double referenceNits = 80.0, QImage* hdr = nullptr) {
+QImage loadRawRgba(const QString& path, int width, int height, bool topDown, qint64& remainingSessionBytes) {
     QFile file(path);
     if (path.isEmpty() || width <= 0 || height <= 0 || width > kMaxArtifactDimension || height > kMaxArtifactDimension)
         return {};
 
-    const bool linear = format == "rgba16f-linear-srgb";
-    const auto pixelFormat = linear ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA8888;
-    const qint64 expected = static_cast<qint64>(width) * static_cast<qint64>(height) * (linear ? 8 : 4);
+    const auto pixelFormat = QImage::Format_RGBA8888;
+    const qint64 expected = static_cast<qint64>(width) * static_cast<qint64>(height) * 4;
     const auto finish = [&](QImage image) {
         if (!topDown) image = image.flipped(Qt::Vertical);
-        image.setColorSpace(linear ? QColorSpace::SRgbLinear : QColorSpace::SRgb);
-        if (linear) {
-            if (hdr) *hdr = image;
-            ScopedUiTiming timing("overlay.render.hdr_to_sdr");
-            return hyprcapture::ui::hdrToSdr(image, referenceNits);
-        }
+        image.setColorSpace(QColorSpace::SRgb);
         return image;
     };
     if (expected <= 0 || expected > kMaxArtifactBytes || expected > remainingSessionBytes || !hyprcapture::ui::isPrivateRuntimeFile(path, expected) ||
@@ -559,7 +538,7 @@ QImage loadRawRgba(const QString& path, int width, int height, bool topDown, qin
 
     if (file.size() != expected)
         return {};
-    QImage image = hyprcapture::ui::mapRawRgba(file, width, height, pixelFormat);
+    QImage image = hyprcapture::ui::mapRawRgba(file, width, height);
     if (!image.isNull()) {
         remainingSessionBytes -= expected;
         return finish(image);
@@ -1052,11 +1031,6 @@ CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick
     captureScreensBeforeOverlay();
     traceTiming(QStringLiteral("prepare_desktop"), preCaptureTimer.elapsed());
 
-    if (!m_quick && m_hasHdrScreen && std::ranges::any_of(m_monitorArtifacts, [](const auto& artifact) { return !artifact.hdrImage.isNull(); })) {
-        for (auto& artifact : m_monitorArtifacts)
-            if (artifact.hdrActive && !artifact.hdrImage.isNull())
-                artifact.hdrUpload = hyprcapture::ui::HdrUpload::request(artifact.hdrImage, artifact.referenceNits);
-    }
     initializeOverlay(preferredOverlayLogicalGeometry());
     traceTiming(QStringLiteral("overlay_construct"), constructorTimer.elapsed());
     if (m_quick)
@@ -1082,8 +1056,6 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_sessionWindowCount(source.m_sessionWindowCount),
       m_monitorArtifacts(source.m_monitorArtifacts),
       m_windowArtifacts(source.m_windowArtifacts) {
-    m_hasHdrScreen = source.m_hasHdrScreen;
-    m_hdrNativeWarmup = source.m_hdrNativeWarmup;
     initializeOverlay(overlayGeometry);
 }
 
@@ -1095,11 +1067,6 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
 
     m_overlayLogicalGeometry = overlayGeometry.isValid() ? overlayGeometry : QRect(0, 0, 1280, 720);
     setGeometry(m_overlayLogicalGeometry);
-    m_hdrStartupWaiting = !m_quick && std::ranges::any_of(m_monitorArtifacts, [this](const auto& a) {
-        return a.hdrActive && a.logicalGeometry.intersects(m_overlayLogicalGeometry);
-    });
-
-    setProperty("hdrFirstFrameMode", m_hdrStartupWaiting ? "waiting" : "sdr");
 
     QElapsedTimer toolbarTimer;
     toolbarTimer.start();
@@ -1125,7 +1092,7 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
         layerWindow->setDesiredSize(QSize(0, 0));
     }
     if (m_toolbar)
-        m_toolbar->setVisible(m_overlayActive && !m_hdrStartupWaiting);
+        m_toolbar->setVisible(m_overlayActive);
 }
 
 void CaptureOverlay::saveRememberedSettings() {
@@ -1141,7 +1108,6 @@ void CaptureOverlay::saveRememberedSettings() {
 
 CaptureOverlay::~CaptureOverlay() {
     if (m_saveWorker) m_saveWorker->wait();
-    invalidateHdrEditBase();
     // QProcess destruction may emit finished after the toolbar children are gone.
     for (auto* process : findChildren<QProcess*>())
         process->disconnect(this);
@@ -1172,7 +1138,7 @@ void CaptureOverlay::setOverlayActive(bool active) {
         m_fullscreenClientSelected = false;
     }
     if (m_toolbar)
-        m_toolbar->setVisible(active && !m_hdrStartupWaiting);
+        m_toolbar->setVisible(active);
     if (m_editor)
         m_editor->setVisible(active && m_editing);
     if (active) {
@@ -1185,13 +1151,9 @@ void CaptureOverlay::setOverlayActive(bool active) {
 }
 
 void CaptureOverlay::adoptInteractionState(const CaptureOverlay& source) {
-    if (&source == this || m_hdrExportPending)
+    if (&source == this)
         return;
 
-    m_defaults.screenshotFormat = source.m_defaults.screenshotFormat;
-    if (m_sdrButton) m_sdrButton->setChecked(m_defaults.screenshotFormat == "png");
-    if (m_hdrButton) m_hdrButton->setChecked(m_defaults.screenshotFormat == "heic");
-    if (m_editor) m_editor->setHdrEnabled(m_defaults.screenshotFormat == "heic");
     m_mode = source.m_mode;
     m_recordError = source.m_recordError;
     if (m_fullscreenScope)
@@ -1206,7 +1168,7 @@ void CaptureOverlay::adoptInteractionState(const CaptureOverlay& source) {
 bool CaptureOverlay::requestActivation() {
     if (!m_overlayActive)
         emit activationRequested();
-    return m_overlayActive && !m_hdrStartupWaiting;
+    return m_overlayActive;
 }
 
 void CaptureOverlay::parseSessionJson(const QString& json) {
@@ -1216,13 +1178,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         return;
 
     m_sessionDecoded = true;
-    m_hasHdrScreen = std::ranges::any_of(decoded->monitors, [](const auto& monitor) { return monitor.hdrActive; });
-    // Monitor state is known before loading/converting artifacts. Other helper
-    // modes never construct an overlay; SDR and quick sessions do no warmup.
-    if (!m_quick && m_hasHdrScreen) {
-        traceTiming("overlay.hdr_prewarm");
-        m_hdrNativeWarmup = hyprcapture::ui::HdrBackdrop::prewarm();
-    }
     m_regionCaptureAvailable = decoded->regionCaptureAvailable;
     m_scrollSessionVersion = decoded->scrollSessionVersion;
     m_defaults = decoded->defaults;
@@ -1247,16 +1202,13 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         artifact.logicalGeometry = protocolRect(info.logicalGeometry);
         artifact.transform = info.transform;
         artifact.focused = info.focused;
-        artifact.hdrActive = info.hdrActive;
         artifact.workspaceWindowCount = info.workspaceWindowCount;
         artifact.singleWorkspaceWindowClass = qString(info.singleWorkspaceWindowClass);
         artifact.singleWorkspaceWindowTitle = qString(info.singleWorkspaceWindowTitle);
         const QString artifactPath = qString(info.artifactPath);
         const QString cursorArtifactPath = qString(info.cursorArtifactPath);
-        artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &artifact.hdrImage);
+        artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
         artifact.image = normalizeMonitorArtifactImage(artifact.image, artifact.transform, artifact.logicalGeometry);
-        artifact.referenceNits = info.artifactReferenceNits;
-        artifact.hdrImage = normalizeMonitorArtifactImage(artifact.hdrImage, artifact.transform, artifact.logicalGeometry);
         artifact.previewCornerRadii =
             hyprcapture::ui::detectScreenCornerRadii(artifact.image, artifact.logicalGeometry.size());
         artifact.cursorImage =
@@ -1264,9 +1216,8 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
                         info.cursorArtifactWidth,
                         info.cursorArtifactHeight,
                         info.cursorArtifactTopDown,
-                        remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &artifact.hdrCursorImage);
+                        remainingArtifactBytes);
         artifact.cursorImage = normalizeMonitorArtifactImage(artifact.cursorImage, artifact.transform, artifact.logicalGeometry);
-        artifact.hdrCursorImage = normalizeMonitorArtifactImage(artifact.hdrCursorImage, artifact.transform, artifact.logicalGeometry);
         artifactFiles.push_back(artifactPath);
         artifactFiles.push_back(cursorArtifactPath);
         if (!artifact.logicalGeometry.isValid())
@@ -1298,9 +1249,9 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
         artifact.borderSize = info.borderSize;
         const QString artifactPath = qString(info.artifactPath);
         const QString realBackgroundPath = qString(info.realBackgroundPath);
-        artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &artifact.hdrImage);
+        artifact.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
         artifact.realBackground =
-            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &artifact.hdrRealBackground);
+            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes);
         artifactFiles.push_back(artifactPath);
         artifactFiles.push_back(realBackgroundPath);
         if (artifact.fullGeometry.isValid())
@@ -1510,53 +1461,6 @@ void CaptureOverlay::buildToolbar() {
     addMode("Region", hyprcapture::CaptureMode::Region, toolbarIcon("select_all"));
     addMode("Window", hyprcapture::CaptureMode::Window, toolbarIcon("select_window"));
 
-    m_dynamicRangeControl = new QWidget(m_toolbar);
-    m_dynamicRangeControl->setObjectName("dynamicRangeControl");
-    m_dynamicRangeControl->setAttribute(Qt::WA_StyledBackground);
-    const auto rangePalette = QApplication::palette();
-    const auto rangeWindow = rangePalette.color(QPalette::Window);
-    const auto rangeText = rangeWindow.lightness() < 128 ? QColor(Qt::white) : rangePalette.color(QPalette::WindowText);
-    m_dynamicRangeControl->setStyleSheet(QStringLiteral(
-        "#dynamicRangeControl { border: 1px solid palette(mid); border-radius: 7px; background: palette(window); }"
-        "#dynamicRangeControl QPushButton { color: %1; }"
-        "#dynamicRangeControl QPushButton:checked, #dynamicRangeControl QPushButton:pressed { color: %1; background: %2; }"
-        "#dynamicRangeControl QPushButton:disabled { color: %1; }")
-        .arg(cssRgba(rangeText), cssRgba(mixedColor(rangePalette.color(QPalette::WindowText), rangeWindow, 0.72))));
-    auto* dynamicRangeLayout = new QHBoxLayout(m_dynamicRangeControl);
-    dynamicRangeLayout->setContentsMargins(3, 3, 3, 3);
-    dynamicRangeLayout->setSpacing(2);
-    auto* dynamicRangeGroup = new QButtonGroup(m_dynamicRangeControl);
-    const bool hdrAvailable = m_hasHdrScreen && hyprcapture::ui::hdrHeicAvailable();
-    m_dynamicRangeControl->setEnabled(hdrAvailable);
-    if (!hdrAvailable) m_defaults.screenshotFormat = "png";
-    const auto addDynamicRange = [&](const char* text, const char* name, const char* format) {
-        auto* button = new QPushButton(QString::fromLatin1(text), m_dynamicRangeControl);
-        button->setObjectName(QString::fromLatin1(name));
-        button->setCheckable(true);
-        button->setChecked(m_defaults.screenshotFormat == format);
-        button->setAccessibleName(button->text());
-        button->setFocusPolicy(Qt::StrongFocus);
-        button->setFixedSize(48, 26);
-        dynamicRangeGroup->addButton(button);
-        dynamicRangeLayout->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, format] {
-            if (m_hdrExportPending) return;
-            m_defaults.screenshotFormat = format;
-            if (m_editor) m_editor->setHdrEnabled(m_defaults.screenshotFormat == "heic");
-            m_hdrEditCacheKey = 0;
-            if (m_editing && m_defaults.screenshotFormat == "heic" && m_editHdrBase.isNull() && !m_hdrBasePending && !m_scrollResult) queueHdrEditBase();
-            updateHdrEditBackdrop();
-            update();
-        });
-        return button;
-    };
-    m_sdrButton = addDynamicRange("SDR", "screenshotSdr", "png");
-    m_hdrButton = addDynamicRange("HDR", "screenshotHdr", "heic");
-    m_hdrButton->setEnabled(hdrAvailable);
-    m_hdrButton->setToolTip(!m_hasHdrScreen ? tr("Enable HDR output on a display to enable HDR capture.") :
-        hdrAvailable ? tr("Preserve HDR highlights and wide-gamut colors.") : tr("HDR encoding is unavailable."));
-    layout->addWidget(m_dynamicRangeControl);
-
     m_fullscreenScope = new InlineSelect(this, m_toolbar);
     m_fullscreenScope->setPrefix("Full");
     m_fullscreenScope->addItems(QStringList{"all", "current", "per-monitor"});
@@ -1673,38 +1577,17 @@ void CaptureOverlay::enterEvent(QEnterEvent* event) {
 
 bool CaptureOverlay::event(QEvent* event) {
     const bool update = event->type() == QEvent::UpdateRequest;
-    const bool hadParentFrame = property("hdrFirstParentFrame").toBool();
     std::optional<ScopedUiTiming> updateTiming;
     if (m_firstUpdatePending && update) {
         m_firstUpdatePending = false;
         updateTiming.emplace(QStringLiteral("overlay.first_update.%1.%2").arg(x()).arg(y()));
     }
-    const bool handled = QMainWindow::event(event);
-    if (update && !hadParentFrame && property("hdrFirstParentFrame").toBool())
-        traceTiming(QStringLiteral("overlay.first_parent_update_done.%1.%2").arg(x()).arg(y()));
-    // Qt backing-store completion is distinct from Wayland presentation.
-    return handled;
+    return QMainWindow::event(event);
 }
 
 void CaptureOverlay::showEvent(QShowEvent* event) {
     traceTiming(QStringLiteral("overlay.show.%1.%2").arg(x()).arg(y()));
     QMainWindow::showEvent(event);
-    // Allow the layer configure/transparent buffer commits needed to create
-    // native children, but no frozen SDR desktop or controls during this gate.
-    if (m_hdrStartupWaiting && !m_hdrStartupTimer) {
-        m_hdrStartupDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-        traceTiming(QStringLiteral("overlay.hdr_gate.begin.%1.%2 max_wait_ms=100").arg(x()).arg(y()));
-        m_hdrStartupTimer = new QTimer(this);
-        m_hdrStartupTimer->setInterval(4);
-        connect(m_hdrStartupTimer, &QTimer::timeout, this, [this] {
-            prepareHdrBackdrops();
-            hdrStartupBlocked();
-            update();
-        });
-        m_hdrStartupTimer->start();
-    }
-    if (m_hdrStartupWaiting)
-        QTimer::singleShot(0, this, [this] { prepareHdrBackdrops(); update(); });
     // A compositor session already initialized hit testing/status from its
     // frozen cursor position. Do not schedule another full-screen repaint
     // immediately after the first frame just to apply the same position.
@@ -1930,11 +1813,6 @@ void CaptureOverlay::setMode(hyprcapture::CaptureMode mode) {
 }
 
 void CaptureOverlay::updateToolbarControlsForMode() {
-    if (m_dynamicRangeControl) m_dynamicRangeControl->setVisible(m_defaults.showHdrControl && m_hasHdrScreen);
-    if (m_hdrButton) {
-        m_hdrButton->setEnabled((!m_scrollResult || !m_scrollHdrOriginal.isNull()) && m_hasHdrScreen && hyprcapture::ui::hdrHeicAvailable());
-        m_hdrButton->setToolTip(m_scrollResult && m_scrollHdrOriginal.isNull() ? tr("HDR frames are unavailable for this scrolling screenshot") : QString{});
-    }
     if (auto* cancel = m_toolbar->findChild<QPushButton*>("captureCancel"))
         cancel->setVisible(!m_editing);
     for (auto* button : m_toolbar->findChildren<QPushButton*>("captureModeButton")) {
@@ -1987,224 +1865,17 @@ hyprcapture::DecorationPolicy CaptureOverlay::currentWindowShadow() const {
     return m_defaults.windowShadow;
 }
 
-bool CaptureOverlay::hasHdrBackdrop(const MonitorArtifact& artifact) const {
-    return std::ranges::any_of(m_hdrBackdrops,[&](const auto& b){return b.geometry==artifact.logicalGeometry && b.surface && b.surface->ready();});
-}
-bool CaptureOverlay::hdrStartupBlocked() {
-    if (!m_hdrStartupWaiting) return false;
-    const bool ready = std::ranges::all_of(m_monitorArtifacts, [this](const auto& a) {
-        return !a.hdrActive || !a.logicalGeometry.intersects(m_overlayLogicalGeometry) || hasHdrBackdrop(a);
-    });
-    if (!ready && (m_hdrStartupDeadline == std::chrono::steady_clock::time_point{} ||
-                  std::chrono::steady_clock::now() < m_hdrStartupDeadline)) return true;
-    m_hdrStartupWaiting = false;
-    setProperty("hdrFirstFrameMode", ready ? "hdr" : "deadline_fallback");
-    traceTiming(QStringLiteral("overlay.hdr_gate.release.%1.%2 mode=%3").arg(x()).arg(y()).arg(ready ? "hdr" : "sdr_timeout"));
-    if (m_hdrStartupTimer) m_hdrStartupTimer->stop();
-    if (m_toolbar) m_toolbar->setVisible(m_overlayActive);
-    return false;
-}
-
-void CaptureOverlay::queuePqBackdrop(const QRect& geometry) {
-    auto slot = std::ranges::find_if(m_hdrBackdrops, [&](const auto& b) { return b.geometry == geometry; });
-    if (slot == m_hdrBackdrops.end() || slot->pqQueued) return;
-    const auto artifact = std::ranges::find_if(m_monitorArtifacts, [&](const auto& a) { return a.logicalGeometry == geometry; });
-    if (artifact == m_monitorArtifacts.end() || artifact->hdrImage.isNull()) return;
-    slot->pqQueued = true;
-    QPointer<CaptureOverlay> overlay(this);
-    QThreadPool::globalInstance()->start(QRunnable::create(
-        [overlay, image = artifact->hdrImage, geometry, reference = artifact->referenceNits] {
-            ScopedUiTiming timing(QStringLiteral("overlay.hdr_backdrop_convert"));
-            float peak = 0;
-            const QImage pq = hyprcapture::ui::hdrToPq10(image, &peak, reference);
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [overlay, pq, geometry, peak, reference] {
-                if (!overlay || pq.isNull() || !overlay->windowHandle()) return;
-                auto* self = overlay.data();
-                auto slot = std::ranges::find_if(self->m_hdrBackdrops, [&](const auto& b) { return b.geometry == geometry; });
-                if (slot == self->m_hdrBackdrops.end()) return;
-                ScopedUiTiming timing(QStringLiteral("overlay.hdr_backdrop_upload"));
-                // PQ must obey the same atomic parent/child commit rule as FP16.
-                auto surface = std::make_unique<hyprcapture::ui::HdrBackdrop>(self->windowHandle(), false, true);
-                surface->setVisible(false);
-                surface->setReadyCallback([overlay](bool) {
-                    if (!overlay) return;
-                    overlay->updateHdrEditBackdrop();
-                    overlay->update();
-                });
-                if (!surface->setPqImage(pq, self->globalToLocalRect(geometry), peak, reference))
-                    qWarning("HyprCapture: native HDR preview unavailable; using SDR preview");
-                slot->surface = std::move(surface);
-                self->update();
-            }, Qt::QueuedConnection);
-        }));
-}
-
-void CaptureOverlay::prepareHdrBackdrops() {
-    if (m_quick || !windowHandle() || !windowHandle()->isExposed()) return;
-    for (const auto& artifact : m_monitorArtifacts) {
-        if (!artifact.hdrActive || !artifact.logicalGeometry.intersects(m_overlayLogicalGeometry)) continue;
-        auto slot = std::ranges::find_if(m_hdrBackdrops, [&](const auto& b) { return b.geometry == artifact.logicalGeometry; });
-        if (slot == m_hdrBackdrops.end()) {
-            m_hdrBackdrops.push_back({artifact.logicalGeometry, {}});
-            slot = std::prev(m_hdrBackdrops.end());
-        }
-        if (slot->fp16Submitted || slot->pqQueued || artifact.hdrImage.isNull()) continue;
-        const auto frame = artifact.hdrUpload ? artifact.hdrUpload->result() : nullptr;
-        if (frame) {
-            slot->fp16Submitted = true;
-            QPointer<CaptureOverlay> overlay(this);
-            auto surface = std::make_unique<hyprcapture::ui::HdrBackdrop>(windowHandle(), false, true);
-            surface->setVisible(false);
-            surface->setReadyCallback([overlay, geometry = artifact.logicalGeometry](bool ready) {
-                if (!overlay) return;
-                if (!ready) overlay->queuePqBackdrop(geometry);
-                overlay->update();
-            });
-            if (!surface->setPreparedImage(frame, globalToLocalRect(artifact.logicalGeometry)))
-                queuePqBackdrop(artifact.logicalGeometry);
-            slot->surface = std::move(surface);
-        } else if (!artifact.hdrUpload || artifact.hdrUpload->state() == hyprcapture::ui::HdrUpload::State::Failed ||
-                   (m_hdrStartupDeadline != std::chrono::steady_clock::time_point{} &&
-                    std::chrono::steady_clock::now() >= m_hdrStartupDeadline)) {
-            // A stalled GPU cannot leave a polling timer running forever. PQ
-            // remains asynchronous and may recover HDR after the visible timeout.
-            queuePqBackdrop(artifact.logicalGeometry);
-        }
-    }
-}
-bool CaptureOverlay::canKeepHdrDesktopInEditor() const {
-    if (!m_editor || m_scrollResult || m_scrolling || !m_editImageRect.isValid() ||
-        m_editor->canvasGeometry() != m_editImageRect) return false;
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        const auto* window = selectedWindow();
-        if (!window || window->stagePreview || currentWindowBackground() != hyprcapture::WindowBackground::Real) return false;
-        for (const auto& other : m_windowArtifacts)
-            if (&other != window && !other.stagePreview && other.zIndex <= window->zIndex &&
-                other.fullGeometry.intersects(window->fullGeometry)) return false;
-    } else if (m_mode != hyprcapture::CaptureMode::Region && m_mode != hyprcapture::CaptureMode::Fullscreen) return false;
-    if (m_hdrBaseFailed) return false;
-    // The frozen desktop is a temporary display while the isolated HDR base is
-    // composed. Never substitute this preview for the HDR export pixels.
-    QRegion uncovered(m_editor->canvasGeometry());
-    for (const auto& backdrop : m_hdrBackdrops)
-        if (backdrop.surface && backdrop.surface->ready()) uncovered -= QRegion(globalToLocalRect(backdrop.geometry));
-    return uncovered.isEmpty();
-}
-
-void CaptureOverlay::updateHdrEditPresentation() {
-    if (!m_editor) return;
-    const bool enabled = m_editing && m_defaults.screenshotFormat == "heic" && !m_scrolling &&
-                         !m_hdrBaseFailed && !m_hdrBackdrops.empty();
-    const auto key = m_editHdrBase.cacheKey();
-    const bool base = enabled && !m_editHdrBase.isNull() && m_hdrEditCacheKey == key &&
-                      m_hdrEditBackdrop && m_hdrEditBackdrop->ready();
-    const bool composite = enabled && !m_editHdrBase.isNull() && m_editor->needsHdrAnnotationComposition() &&
-                           m_hdrCompositeBaseKey == key && m_hdrEditCompositeBackdrop && m_hdrEditCompositeBackdrop->ready();
-    const auto geometry = m_editor->canvasGeometry();
-    if (m_hdrEditCompositeBackdrop && m_hdrEditBackdrop)
-        m_hdrEditCompositeBackdrop->stackAbove(*m_hdrEditBackdrop);
-    if (m_hdrEditBackdrop) {
-        m_hdrEditBackdrop->setGeometry(geometry);
-        m_hdrEditBackdrop->setVisible(m_overlayActive && base);
-    }
-    if (m_hdrEditCompositeBackdrop) {
-        m_hdrEditCompositeBackdrop->setGeometry(geometry);
-        m_hdrEditCompositeBackdrop->setVisible(m_overlayActive && composite);
-    }
-    m_editor->setExternalImagePresentation(enabled && (base || composite || canKeepHdrDesktopInEditor()), composite);
-}
-
-void CaptureOverlay::updateHdrEditBackdrop() {
-    updateHdrEditPresentation();
-    if (!m_editing || m_defaults.screenshotFormat != "heic" || m_scrolling || !m_editor ||
-        m_hdrBackdrops.empty() || m_hdrBaseFailed || m_editHdrBase.isNull()) return;
-    const auto baseKey = m_editHdrBase.cacheKey();
-    const bool baseOnly = m_hdrEditCacheKey != baseKey;
-    const bool needsComposite = m_editor->needsHdrAnnotationComposition();
-    if (!baseOnly && (!needsComposite || (!m_hdrEditPreviewDirty && m_hdrCompositeBaseKey == baseKey))) return;
-    if (m_hdrEditPreviewBusy) return;
-    m_hdrEditPreviewBusy = true;
-    float reference = 203;
-    for (const auto& artifact : m_monitorArtifacts)
-        if (!artifact.hdrImage.isNull()) { reference = artifact.referenceNits; break; }
-    std::function<HdrAnnotationPreview()> render;
-    if (baseOnly) {
-        // Immutable captured background: no ink snapshot and no per-stroke
-        // conversion/upload. Qt ink is already visible over the frozen desktop
-        // (or immediate SDR base) while this one asynchronous conversion runs.
-        // Seed the same PQ cache used by exceptional HDR ink, so its first
-        // stroke does not trigger a second full-frame base conversion.
-        render = m_editor->pqPreviewFrameRendererOn(m_editHdrBase, reference, true);
-    } else {
-        m_hdrEditPreviewDirty = false;
-        render = m_editor->pqPreviewFrameRendererOn(m_editHdrBase, reference);
-    }
-    const auto queued = std::chrono::steady_clock::now();
-    QPointer<CaptureOverlay> overlay(this);
-    if (!m_hdrEditPreviewPool) m_hdrEditPreviewPool = QThreadPool::globalInstance();
-    m_hdrEditPreviewPool->start(QRunnable::create([overlay, render=std::move(render), baseKey, reference, baseOnly, queued] {
-        const auto began = std::chrono::steady_clock::now();
-        traceTiming("overlay.hdr_edit_worker_queue", -1, std::chrono::duration_cast<std::chrono::microseconds>(began-queued).count());
-        HdrAnnotationPreview frame;
-        { ScopedUiTiming timing(baseOnly ? "overlay.hdr_edit_base_convert" : "overlay.hdr_edit_render"); frame=render(); }
-        const auto rendered = std::chrono::steady_clock::now();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [overlay, frame, baseKey, reference, baseOnly, rendered, queued] {
-            if (!overlay) return;
-            auto* self = overlay.data(); self->m_hdrEditPreviewBusy = false;
-            traceTiming("overlay.hdr_edit_main_queue", -1, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-rendered).count());
-            if (!self->m_editing || !self->m_editor || self->m_defaults.screenshotFormat != "heic" ||
-                self->m_editHdrBase.cacheKey() != baseKey || self->m_scrolling) {
-                self->updateHdrEditBackdrop(); return;
-            }
-            if (!baseOnly) {
-                // A snapshot may complete after undo/mode changes. Retain its
-                // damage even if we skip displaying it, so a later HDR update
-                // catches up from the last frame actually submitted.
-                self->m_hdrCompositePendingDamage |= frame.damage;
-                if (!self->m_editor->needsHdrAnnotationComposition()) {
-                    self->updateHdrEditBackdrop(); return;
-                }
-            }
-            auto& surface = baseOnly ? self->m_hdrEditBackdrop : self->m_hdrEditCompositeBackdrop;
-            if (!surface) {
-                surface = std::make_unique<hyprcapture::ui::HdrBackdrop>(self->windowHandle(), false, true);
-                surface->setReadyCallback([overlay](bool) {
-                    if (overlay) { overlay->updateHdrEditPresentation(); overlay->update(); }
-                });
-            }
-            ScopedUiTiming uploadTiming("overlay.hdr_edit_upload");
-            if (baseOnly) self->m_hdrEditCacheKey = baseKey;
-            else self->m_hdrCompositeBaseKey = baseKey;
-            const bool changed = baseOnly || self->m_hdrEditPqCacheKey != frame.pixels.cacheKey() || !self->m_hdrCompositePendingDamage.isEmpty();
-            if (changed) {
-                const QRegion damage = baseOnly ? frame.damage : self->m_hdrCompositePendingDamage;
-                if (surface->setPqImage(frame.pixels, self->m_editor->canvasGeometry(), frame.peakNits, reference, damage)) {
-                    if (!baseOnly) self->m_hdrCompositePendingDamage = {};
-                }
-                if (!baseOnly) self->m_hdrEditPqCacheKey = frame.pixels.cacheKey();
-            }
-            self->updateHdrEditPresentation(); self->update();
-            traceTiming("overlay.hdr_edit_cpu_submission", -1, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-queued).count());
-            self->updateHdrEditBackdrop();
-        }, Qt::QueuedConnection);
-    }));
-}
-
 void CaptureOverlay::paintDesktop(QPainter& painter, const QRect& target) const {
     if (!target.isValid())
         return;
 
     if (!m_monitorArtifacts.empty()) {
         painter.save();
-        QRegion rasterRegion(target);
-        for(const auto& artifact:m_monitorArtifacts)
-            if(hasHdrBackdrop(artifact)) rasterRegion-=QRegion(globalToLocalRect(artifact.logicalGeometry));
-        painter.setClipRegion(rasterRegion, Qt::IntersectClip);
         painter.fillRect(target, QColor(30, 34, 38));
 
         const QRect globalTarget = localToDesktopLogicalRect(target);
         for (const auto& artifact : m_monitorArtifacts) {
-            if (artifact.image.isNull() || !artifact.logicalGeometry.isValid() || hasHdrBackdrop(artifact))
+            if (artifact.image.isNull() || !artifact.logicalGeometry.isValid())
                 continue;
 
             if (!globalTarget.intersects(artifact.logicalGeometry))
@@ -2229,7 +1900,7 @@ void CaptureOverlay::paintDesktop(QPainter& painter, const QRect& target) const 
         painter.fillRect(target, QColor(30, 34, 38));
 }
 
-void CaptureOverlay::paintCursorSnapshot(QPainter& painter, const QRect& outputRect, const QRect& globalRect, bool hdr,
+void CaptureOverlay::paintCursorSnapshot(QPainter& painter, const QRect& outputRect, const QRect& globalRect,
                                          const std::vector<MonitorArtifact>& monitors, bool includeCursor) {
     if (!includeCursor || !outputRect.isValid() || !globalRect.isValid())
         return;
@@ -2244,15 +1915,15 @@ void CaptureOverlay::paintCursorSnapshot(QPainter& painter, const QRect& outputR
         const QRect target = hyprcapture::ui::mapLogicalRectToPixels(logicalPart, globalRect, outputRect);
         if (!source.isValid() || !target.isValid())
             continue;
-        hyprcapture::ui::paintImageLayer(painter, target, hdr ? (artifact.hdrCursorImage.isNull() ? hyprcapture::ui::sdrToHdr(artifact.cursorImage) : artifact.hdrCursorImage) : artifact.cursorImage, source);
+        hyprcapture::ui::paintImageLayer(painter, target, artifact.cursorImage, source);
     }
 }
 
 bool CaptureOverlay::eventFilter(QObject* watched, QEvent* event) {
     if (m_firstEditorPaintPending && event->type() == QEvent::Paint && watched->objectName() == "annotationCanvas") {
         m_firstEditorPaintPending = false;
-        traceTiming(QStringLiteral("overlay.editor_first_paint_begin native=%1 hdr_pending=%2")
-                    .arg(m_editor && m_editor->externalImagePresentation()).arg(m_hdrBasePending));
+        traceTiming(QStringLiteral("overlay.editor_first_paint_begin native=%1")
+                    .arg(m_editor && m_editor->externalImagePresentation()));
     }
     return QMainWindow::eventFilter(watched, event);
 }
@@ -2261,25 +1932,16 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     std::optional<ScopedUiTiming> paintTiming;
     if (std::exchange(m_firstPaintPending, false) && hyprcapture::ui::timingEnabled())
         paintTiming.emplace(QStringLiteral("overlay.first_paint.%1.%2").arg(x()).arg(y()));
-    prepareHdrBackdrops();
-    const bool startupBlocked = hdrStartupBlocked();
     std::optional<ScopedUiTiming> visiblePaintTiming;
-    if (!startupBlocked && m_overlayActive && m_overlayOpacity > 0.0 && std::exchange(m_firstVisiblePaintPending, false) && hyprcapture::ui::timingEnabled())
+    if (m_overlayActive && m_overlayOpacity > 0.0 && std::exchange(m_firstVisiblePaintPending, false) && hyprcapture::ui::timingEnabled())
         visiblePaintTiming.emplace(QStringLiteral("overlay.first_visible_paint.%1.%2").arg(x()).arg(y()));
-    for(auto& b:m_hdrBackdrops) if (b.surface) b.surface->setVisible(!startupBlocked && m_overlayActive && !m_scrolling);
-    updateHdrEditBackdrop();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
     painter.fillRect(rect(), Qt::transparent);
-    if (startupBlocked || !m_overlayActive || m_scrolling)
+    if (!m_overlayActive || m_scrolling)
         return;
     m_paintedSelectionBounds = selectionPaintBounds();
-    if (!property("hdrFirstParentFrame").toBool()) {
-        setProperty("hdrFirstParentFrame", true);
-        traceTiming(QStringLiteral("overlay.first_parent_frame.%1.%2 mode=%3")
-                        .arg(x()).arg(y()).arg(property("hdrFirstFrameMode").toString()));
-    }
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
     painter.setOpacity(m_overlayOpacity);
 
@@ -2313,7 +1975,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
             fullscreenPreview.push_back(fullscreenCaptureRect());
         }
     }
-    // The mask follows the selection, independently of asynchronous HDR upload.
+    // The mask follows the selection.
     if (m_editing && m_editor) {
         undimmed.addRect(m_editor->canvasGeometry());
         if (m_mode == hyprcapture::CaptureMode::Window && !m_scrollResult) {
@@ -2791,10 +2453,6 @@ void CaptureOverlay::wheelEvent(QWheelEvent* event) {
 }
 
 void CaptureOverlay::keyPressEvent(QKeyEvent* event) {
-    if (m_hdrStartupWaiting && event->key() != Qt::Key_Escape) {
-        event->accept();
-        return;
-    }
     if (m_finishing)
         return;
     if (m_editing) {
@@ -3267,9 +2925,9 @@ bool CaptureOverlay::hydrateWindowArtifact(WindowArtifact& window) {
         const QString artifactPath = qString(info.artifactPath);
         const QString realBackgroundPath = qString(info.realBackgroundPath);
         ScopedUiTiming loadTiming("overlay.render.hydrate_load");
-        capturedWindow.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &capturedWindow.hdrImage);
+        capturedWindow.image = loadRawRgba(artifactPath, info.artifactWidth, info.artifactHeight, info.artifactTopDown, remainingArtifactBytes);
         capturedWindow.realBackground =
-            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes, info.artifactFormat, info.artifactReferenceNits, &capturedWindow.hdrRealBackground);
+            loadRawRgba(realBackgroundPath, info.realBackgroundWidth, info.realBackgroundHeight, info.realBackgroundTopDown, remainingArtifactBytes);
         artifactFiles.push_back(artifactPath);
         artifactFiles.push_back(realBackgroundPath);
         cleanupArtifactFiles(artifactFiles);
@@ -3280,7 +2938,6 @@ bool CaptureOverlay::hydrateWindowArtifact(WindowArtifact& window) {
         if (keepImage) {
             // Changing the background must not replace the frozen foreground or
             // the geometry used by existing annotations / scrolling results.
-            window.hdrRealBackground = capturedWindow.hdrRealBackground.scaled(window.image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
             window.realBackground = capturedWindow.realBackground.scaled(window.image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         } else {
             capturedWindow.realBackgroundAttempted = needsBackground;
@@ -3471,17 +3128,17 @@ void CaptureOverlay::relayoutToolbar() {
     }
 }
 
-QImage CaptureOverlay::renderDesktopRectAtDisplayResolution(const QRect& globalRect, bool hdr) const {
+QImage CaptureOverlay::renderDesktopRectAtDisplayResolution(const QRect& globalRect) const {
     if (perMonitorScreenshot()) {
         if (const auto* artifact = fullscreenMonitorArtifact(globalRect))
-            return renderDesktopSnapshot(globalRect, hdr, std::span(artifact, 1), m_hasHdrScreen, m_defaults.includeCursor);
+            return renderDesktopSnapshot(globalRect, std::span(artifact, 1), m_defaults.includeCursor);
     }
-    return renderDesktopSnapshot(globalRect, hdr, m_monitorArtifacts, m_hasHdrScreen, m_defaults.includeCursor);
+    return renderDesktopSnapshot(globalRect, m_monitorArtifacts, m_defaults.includeCursor);
 }
 
-QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, bool hdr, std::span<const MonitorArtifact> monitors,
-                                           bool hasHdrScreen, bool includeCursor) {
-    ScopedUiTiming timing(QStringLiteral("overlay.render.desktop hdr=%1").arg(hdr));
+QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, std::span<const MonitorArtifact> monitors,
+                                           bool includeCursor) {
+    ScopedUiTiming timing(QStringLiteral("overlay.render.desktop"));
     if (!globalRect.isValid() || monitors.empty())
         return {};
 
@@ -3515,7 +3172,6 @@ QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, bool hdr, 
 
         drawParts.push_back({.artifact = &artifact, .logical = logicalPart, .source = source});
     }
-    if (hdr && !hasHdrScreen && std::ranges::none_of(drawParts, [](const auto& part) { return !part.artifact->hdrImage.isNull(); })) return {};
     if (drawParts.empty())
         return {};
 
@@ -3542,18 +3198,18 @@ QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, bool hdr, 
         outputBounds = outputBounds.united(part.target);
     if (!outputBounds.isValid()) return {};
 
-    QImage image = boundedImage(outputBounds.size(), hdr ? QImage::Format_RGBA16FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    QImage image = boundedImage(outputBounds.size(), QImage::Format_ARGB32_Premultiplied);
     if (image.isNull())
         return {};
     image.fill(Qt::transparent);
-    image.setColorSpace(hdr ? QColorSpace::SRgbLinear : QColorSpace::SRgb);
+    image.setColorSpace(QColorSpace::SRgb);
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
     for (const auto& part : drawParts) {
         const QRect target = part.target.translated(-outputBounds.topLeft()).intersected(image.rect());
         if (target.isValid())
-            painter.drawImage(target, hdr ? (part.artifact->hdrImage.isNull() ? hyprcapture::ui::sdrToHdr(part.artifact->image) : part.artifact->hdrImage) : part.artifact->image, part.source);
+            painter.drawImage(target, part.artifact->image, part.source);
     }
     if (includeCursor) {
         for (const auto& part : drawParts) {
@@ -3561,20 +3217,20 @@ QImage CaptureOverlay::renderDesktopSnapshot(const QRect& globalRect, bool hdr, 
                 continue;
             const QRect source = logicalRectToImageRect(part.logical, part.artifact->logicalGeometry, part.artifact->cursorImage.size());
             const QRect target = part.target.translated(-outputBounds.topLeft()).intersected(image.rect());
-            hyprcapture::ui::paintImageLayer(painter, target, hdr ? (part.artifact->hdrCursorImage.isNull() ? hyprcapture::ui::sdrToHdr(part.artifact->cursorImage) : part.artifact->hdrCursorImage) : part.artifact->cursorImage, source);
+            hyprcapture::ui::paintImageLayer(painter, target, part.artifact->cursorImage, source);
         }
     }
 
     return image;
 }
 
-std::function<QImage()> CaptureOverlay::windowResultRenderer(const WindowArtifact& window, bool hdr) const {
+std::function<QImage()> CaptureOverlay::windowResultRenderer(const WindowArtifact& window) const {
     // Capture only implicitly shared pixels and values. Workers never access widgets,
     // style hints, IPC, mutable selection, or Wayland objects.
-    return [window, hdr, bg = currentWindowBackground(), border = currentWindowBorder(), shadow = currentWindowShadow(),
-            hasHdrScreen = m_hasHdrScreen, desktopImage = m_desktopImage, desktopGeometry = m_desktopGeometry,
+    return [window, bg = currentWindowBackground(), border = currentWindowBorder(), shadow = currentWindowShadow(),
+            desktopImage = m_desktopImage, desktopGeometry = m_desktopGeometry,
             monitors = m_monitorArtifacts, includeCursor = m_defaults.includeCursor, systemColor = followSystemColor()] -> QImage {
-        ScopedUiTiming timing(QStringLiteral("overlay.render_result_snapshot hdr=%1").arg(hdr));
+        ScopedUiTiming timing(QStringLiteral("overlay.render_result_snapshot"));
         const auto* windowArtifact = &window;
         QRect artifactSource = windowArtifact->image.rect();
         const bool cropDecorations = window.fullscreen || border == hyprcapture::DecorationPolicy::Remove || shadow == hyprcapture::DecorationPolicy::Remove;
@@ -3588,23 +3244,22 @@ std::function<QImage()> CaptureOverlay::windowResultRenderer(const WindowArtifac
                                  .intersected(windowArtifact->image.rect());
         }
 
-        if (hdr && windowArtifact->hdrImage.isNull() && !hasHdrScreen) return {};
         QImage repairedArtifact;
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_prepare hdr=%1").arg(hdr));
-          repairedArtifact = hdr ? (windowArtifact->hdrImage.isNull() ? hyprcapture::ui::sdrToHdr(windowArtifact->image) : windowArtifact->hdrImage) : windowArtifact->image; }
+        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_prepare"));
+          repairedArtifact = windowArtifact->image; }
         // Fully transparent rows of a transparent client look like a missing
         // tail. An independent real background already fills them; patching
         // from the monitor snapshot would cover it (issue #34).
         const bool independentBackground = bg == hyprcapture::WindowBackground::Real && !windowArtifact->realBackground.isNull();
-        if (!hdr && !independentBackground)
+        if (!independentBackground)
             repairMissingWindowTail(repairedArtifact, windowArtifact->fullGeometry, windowArtifact->visibleGeometry, desktopImage, desktopGeometry);
 
-        ScopedUiTiming compositionTiming(QStringLiteral("overlay.render.compose hdr=%1").arg(hdr));
-        QImage image = boundedImage(artifactSource.size().expandedTo(QSize(1, 1)), hdr ? QImage::Format_RGBA16FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+        ScopedUiTiming compositionTiming(QStringLiteral("overlay.render.compose"));
+        QImage image = boundedImage(artifactSource.size().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
         if (image.isNull())
             return {};
         image.fill(Qt::transparent);
-        image.setColorSpace(hdr ? QColorSpace::SRgbLinear : QColorSpace::SRgb);
+        image.setColorSpace(QColorSpace::SRgb);
 
         QPainter painter(&image);
         QImage background = boundedImage(image.size(), QImage::Format_RGBA8888);
@@ -3624,66 +3279,21 @@ std::function<QImage()> CaptureOverlay::windowResultRenderer(const WindowArtifac
         if (!paintedBackground && paintWindowBackground(background, bg, systemColor)) {
             paintedBackground = true;
         }
-        if (hdr && bg == hyprcapture::WindowBackground::Real && windowArtifact->hdrRealBackground.isNull() && !hasHdrScreen) return {};
         if (paintedBackground) {
-            { ScopedUiTiming timing(QStringLiteral("overlay.render.background_clip hdr=%1").arg(hdr));
+            { ScopedUiTiming timing(QStringLiteral("overlay.render.background_clip"));
             clipWindowBackgroundToFrame(background,
                                         logicalSource,
                                         windowArtifact->visibleGeometry,
                                         windowArtifact->fullscreen ? 0.0 : windowArtifact->rounding,
                                         windowArtifact->roundingPower); }
-            if (hdr) {
-                QImage linearBackground;
-                const bool nativeBackground = bg == hyprcapture::WindowBackground::Real && !windowArtifact->hdrRealBackground.isNull();
-                { ScopedUiTiming timing("overlay.render.background_sdr_to_hdr");
-                  // Native HDR pixels replace every RGB channel below; converting
-                  // the SDR background first only to erase it wastes a full pass.
-                  linearBackground = nativeBackground ? boundedImage(background.size(), QImage::Format_RGBA16FPx4)
-                                                      : hyprcapture::ui::sdrToHdr(background); }
-                if (linearBackground.isNull()) return {};
-                linearBackground.setColorSpace(QColorSpace::SRgbLinear);
-                if (nativeBackground) {
-                    ScopedUiTiming realTiming("overlay.render.real_background_compose");
-                    linearBackground.fill(Qt::transparent);
-                    QPainter lp(&linearBackground);
-                    const QRect src = projectedImageRect(logicalSource, windowArtifact->fullGeometry, windowArtifact->hdrRealBackground.size());
-                    lp.drawImage(linearBackground.rect(), windowArtifact->hdrRealBackground, src);
-                    lp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                    lp.drawImage(QPoint(0, 0), background);
-                }
-                painter.drawImage(QPoint(0, 0), linearBackground);
-            } else
-                painter.drawImage(QPoint(0, 0), background);
+            painter.drawImage(QPoint(0, 0), background);
         }
 
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_compose hdr=%1").arg(hdr));
+        { ScopedUiTiming timing(QStringLiteral("overlay.render.foreground_compose"));
           painter.drawImage(image.rect(), repairedArtifact, artifactSource); }
-        { ScopedUiTiming timing(QStringLiteral("overlay.render.cursor hdr=%1").arg(hdr));
-            paintCursorSnapshot(painter, image.rect(), logicalSource, hdr, monitors, includeCursor); }
+        { ScopedUiTiming timing(QStringLiteral("overlay.render.cursor"));
+            paintCursorSnapshot(painter, image.rect(), logicalSource, monitors, includeCursor); }
         return image;
-    };
-}
-
-std::function<QImage()> CaptureOverlay::hdrResultRenderer() const {
-    if (m_mode == hyprcapture::CaptureMode::Window) {
-        const auto* window = selectedWindow() ? selectedWindow() : hoveredWindow();
-        if (window && !window->image.isNull()) return windowResultRenderer(*window, true);
-        if (!window || hasOverviewSelectionGeometry(*window)) return [] { return QImage{}; };
-        const auto geometry = windowFrameGeometry(*window);
-        return [geometry, monitors = m_monitorArtifacts, hasHdr = m_hasHdrScreen, cursor = m_defaults.includeCursor] {
-            return renderDesktopSnapshot(geometry, true, monitors, hasHdr, cursor);
-        };
-    }
-    const auto geometry = localToDesktopLogicalRect(captureRectForMode());
-    if (perMonitorScreenshot()) {
-        if (const auto* artifact = fullscreenMonitorArtifact(geometry)) {
-            return [geometry, monitor = *artifact, hasHdr = m_hasHdrScreen, cursor = m_defaults.includeCursor] {
-                return renderDesktopSnapshot(geometry, true, std::span(&monitor, 1), hasHdr, cursor);
-            };
-        }
-    }
-    return [geometry, monitors = m_monitorArtifacts, hasHdr = m_hasHdrScreen, cursor = m_defaults.includeCursor] {
-        return renderDesktopSnapshot(geometry, true, monitors, hasHdr, cursor);
     };
 }
 
@@ -3699,8 +3309,8 @@ QImage CaptureOverlay::renderFallbackMonitor(const QScreen* screen) const {
     return image.size() == size ? image : image.scaled(size, Qt::IgnoreAspectRatio, Qt::FastTransformation);
 }
 
-QImage CaptureOverlay::renderResultImage(bool hdr) {
-    ScopedUiTiming timing(QStringLiteral("overlay.render_result hdr=%1").arg(hdr));
+QImage CaptureOverlay::renderResultImage() {
+    ScopedUiTiming timing(QStringLiteral("overlay.render_result"));
     const auto bg = currentWindowBackground();
     if (m_mode == hyprcapture::CaptureMode::Window) {
         auto* windowArtifact = selectedWindow() ? selectedWindow() : hoveredWindow();
@@ -3709,11 +3319,11 @@ QImage CaptureOverlay::renderResultImage(bool hdr) {
         if (!hydrateWindowArtifact(*windowArtifact) && windowArtifact->image.isNull()) {
             if (hasOverviewSelectionGeometry(*windowArtifact))
                 return {};
-            return renderDesktopRectAtDisplayResolution(windowFrameGeometry(*windowArtifact), hdr);
+            return renderDesktopRectAtDisplayResolution(windowFrameGeometry(*windowArtifact));
         }
 
         ensureDesktopImage();
-        return windowResultRenderer(*windowArtifact, hdr)();
+        return windowResultRenderer(*windowArtifact)();
     }
 
     const QRect cap = captureRectForMode();
@@ -3721,12 +3331,11 @@ QImage CaptureOverlay::renderResultImage(bool hdr) {
         return {};
 
     if (!m_monitorArtifacts.empty()) {
-        const QImage highResolution = renderDesktopRectAtDisplayResolution(localToDesktopLogicalRect(cap), hdr);
+        const QImage highResolution = renderDesktopRectAtDisplayResolution(localToDesktopLogicalRect(cap));
         if (!highResolution.isNull())
             return highResolution;
     }
 
-    if (hdr) return {}; // No HDR synthesis from an SDR/grim fallback.
     ensureDesktopImage();
     if (perMonitorScreenshot() && m_monitorArtifacts.empty()) {
         const auto geometry = localToDesktopLogicalRect(cap);
@@ -3735,7 +3344,7 @@ QImage CaptureOverlay::renderResultImage(bool hdr) {
     }
     const QRect desktopSource = localToDesktopSourceRect(cap);
     const QSize outputSize = desktopSource.isValid() ? desktopSource.size() : cap.size();
-    QImage image = boundedImage(outputSize.expandedTo(QSize(1, 1)), hdr ? QImage::Format_RGBA16FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    QImage image = boundedImage(outputSize.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
     if (image.isNull())
         return {};
     image.fill(Qt::transparent);
@@ -3790,16 +3399,13 @@ QImage CaptureOverlay::scrollWindowBackground(const QImage& frame, const QRect& 
     return background;
 }
 
-QImage CaptureOverlay::renderScrollResultImage(bool hdr) {
-    const auto& original = hdr ? m_scrollHdrOriginal : m_scrollOriginal.isNull() ? m_scrollSdrImage : m_scrollOriginal;
+QImage CaptureOverlay::renderScrollResultImage() {
+    const auto& original = m_scrollOriginal.isNull() ? m_scrollSdrImage : m_scrollOriginal;
     if (original.isNull())
         return {};
     auto background = scrollWindowBackground(m_scrollFirstFrame, m_scrollGeometry);
     if (background.isNull()) return original;
-    if (hdr) {
-        background = hyprcapture::ui::sdrToHdr(background, m_scrollReferenceNits);
-    }
-    QImage image(original.size(), hdr ? QImage::Format_RGBA16FPx4_Premultiplied : QImage::Format_ARGB32);
+    QImage image(original.size(), QImage::Format_ARGB32);
     image.fill(Qt::transparent);
     QPainter painter(&image);
     const int top = m_scrollLayout.content.top();
@@ -3833,12 +3439,6 @@ void CaptureOverlay::beginScrollCapture() {
     QString error;
     if(!controller->prepare(localToDesktopLogicalRect(capture),error,address)) { delete controller; m_recordError=error; return; }
     m_scrollController=controller; controller->setEditor(m_editor);
-    controller->setHdrCapture(m_hasHdrScreen && m_scrollSessionVersion >= 2);
-    controller->setHdrPreview(m_defaults.screenshotFormat == "heic");
-    for (const auto& artifact : m_monitorArtifacts)
-        if (artifact.logicalGeometry.intersects(localToDesktopLogicalRect(capture))) {
-            m_scrollReferenceNits = artifact.referenceNits; break;
-        }
     if (!address.isEmpty()) {
         controller->setWindowBackgroundProvider([this](const QImage& frame, const QRect& geometry) {
             return scrollWindowBackground(frame, geometry);
@@ -3856,20 +3456,9 @@ void CaptureOverlay::beginScrollCapture() {
     connect(controller,&hyprcapture::ui::ScrollCaptureController::completed,this,[this,controller](const QImage& image) {
         const QRect start=QRect(mapFromGlobal(controller->previewGeometry().topLeft()),controller->previewGeometry().size());
         m_scrolling=false; m_scrollResult=true; m_scrollController=nullptr;
-        m_scrollHdrOriginal = controller->hdrResult();
         m_scrollSdrImage = image;
-        m_editedHdrOutput = {};
-        if (m_scrollHdrOriginal.isNull()) {
-            m_defaults.screenshotFormat = "png";
-            if (m_sdrButton) m_sdrButton->setChecked(true);
-        }
-        m_editor->setHdrEnabled(m_defaults.screenshotFormat == "heic");
         m_scrollOriginal=controller->originalResult(); m_scrollFirstFrame=controller->originalFirstFrame();
         m_scrollGeometry=controller->originalGeometry(); m_scrollLayout=controller->resultLayout();
-        invalidateHdrEditBase();
-        m_editHdrBase = m_scrollOriginal.isNull() ? m_scrollHdrOriginal : renderScrollResultImage(true);
-        applyHdrWatermark(m_editHdrBase, m_defaults);
-        m_hdrEditCacheKey = 0;
         m_editor->setScrollEnabled(false);
         auto result=image; hyprcapture::ui::applyWatermark(result,m_defaults);
         m_editor->setScrollImage(result,controller->resultLayout(),false);
@@ -3894,71 +3483,6 @@ void CaptureOverlay::beginScrollCapture() {
     controller->exclude({QRect(m_editor->toolbarWidget()->mapToGlobal(QPoint{}),m_editor->toolbarWidget()->size()),QRect(m_toolbar->mapToGlobal(QPoint{}),m_toolbar->size())});
 }
 
-void CaptureOverlay::invalidateHdrEditBase() {
-    if (m_hdrBaseCancelled) m_hdrBaseCancelled->store(true);
-    m_hdrBaseLatest = {};
-    m_hdrBaseFailed = false;
-    ++m_hdrBaseGeneration;
-    m_hdrBasePending = false;
-    m_hdrExportPending = false;
-    m_editHdrBase = {};
-    m_editedHdrOutput = {};
-    m_hdrEditCacheKey = 0;
-    m_hdrEditPreviewDirty = true;
-    m_hdrEditPqCacheKey = 0;
-    m_hdrCompositeBaseKey = 0;
-    m_hdrCompositePendingDamage = {};
-}
-
-void CaptureOverlay::queueHdrEditBase() {
-    if (m_hdrExportPending) return;
-    invalidateHdrEditBase();
-    if (m_defaults.screenshotFormat != "heic") return;
-    // Replace the waiting snapshot instead of submitting a task per resize.
-    auto render = hdrResultRenderer();
-    const auto defaults = m_defaults;
-    m_hdrBaseLatest = [render = std::move(render), defaults] {
-        auto image = render();
-        applyHdrWatermark(image, defaults);
-        return image;
-    };
-    m_hdrBasePending = true;
-    startHdrEditBase();
-}
-
-void CaptureOverlay::startHdrEditBase() {
-    if (m_hdrBaseRunning || !m_hdrBaseLatest) return;
-    auto render = std::exchange(m_hdrBaseLatest, {});
-    const auto generation = m_hdrBaseGeneration;
-    const auto cancelled = m_hdrBaseCancelled = std::make_shared<std::atomic_bool>(false);
-    m_hdrBaseRunning = true;
-    traceTiming(QStringLiteral("overlay.hdr_base_queued generation=%1").arg(generation));
-    QPointer<CaptureOverlay> overlay(this);
-    QThreadPool::globalInstance()->start(QRunnable::create([overlay, render = std::move(render), generation, cancelled] {
-        QImage image;
-        if (!cancelled->load()) {
-            ScopedUiTiming timing("overlay.hdr_base_build");
-            image = render();
-        }
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [overlay, image, generation] {
-            if (!overlay) return;
-            auto* self = overlay.data();
-            self->m_hdrBaseRunning = false;
-            if (!self->m_editing || self->m_hdrBaseGeneration != generation) {
-                self->startHdrEditBase();
-                return;
-            }
-            self->m_editHdrBase = image;
-            self->m_hdrBaseFailed = image.isNull();
-            self->m_hdrBasePending = false;
-            traceTiming(QStringLiteral("overlay.hdr_base_ready generation=%1").arg(generation));
-            self->updateHdrEditBackdrop();
-            self->update();
-            if (std::exchange(self->m_hdrExportPending, false)) self->exportInPlaceImage();
-        }, Qt::QueuedConnection);
-    }));
-}
-
 void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     traceTiming("overlay.begin_edit_requested");
     ScopedUiTiming timing("overlay.begin_edit");
@@ -3976,8 +3500,6 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
         updateStatus();
         return;
     }
-    invalidateHdrEditBase();
-    m_editedHdrOutput = {};
     hyprcapture::ui::applyWatermark(image, m_defaults);
     hideOptionPopups();
     m_editImageRect = captureRectForMode();
@@ -4001,16 +3523,13 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
         m_editor->setOcrConfig(m_defaults.ocr, true);
         if (auto* canvas = m_editor->findChild<QWidget*>("annotationCanvas")) canvas->installEventFilter(this);
         connect(m_editor, &AnnotationEditor::previewChanged, this, [this] {
-            m_hdrEditPreviewDirty = true;
-            // Painting/input only capture a snapshot; conversion runs off-thread.
-            updateHdrEditBackdrop();
+            update();
         });
         connect(m_editor, &AnnotationEditor::imageDisplayGeometryChanged, this, [this] {
-            updateHdrEditBackdrop();
-            update(); // Repaint the mask when the editor moves/resizes its HDR surface.
+            update(); // Repaint the mask when the editor moves/resizes.
         });
         connect(m_editor, &AnnotationEditor::captureRectChangeRequested, this, [this](const QRect& requested) {
-            if (!m_editing || m_finishing || m_hdrExportPending || m_scrollResult || m_mode != hyprcapture::CaptureMode::Region) return;
+            if (!m_editing || m_finishing || m_scrollResult || m_mode != hyprcapture::CaptureMode::Region) return;
             const QRect target = requested.intersected(regionCaptureBounds());
             if (!regionSelectionValid(target)) return;
             const QPoint previousStart = m_dragStart, previousEnd = m_dragEnd;
@@ -4018,7 +3537,6 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
             m_dragEnd = target.bottomRight();
             auto image = renderResultImage();
             if (image.isNull()) { m_dragStart = previousStart; m_dragEnd = previousEnd; return; }
-            queueHdrEditBase();
             hyprcapture::ui::applyWatermark(image, m_defaults);
             m_editImageRect = target;
             m_editor->replaceCaptureImage(image, target);
@@ -4036,7 +3554,7 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
             else {
                 exportInPlaceImage();
                 // Nothing started: Capture stays clipboard-only for a retry.
-                if (!m_finishing && !m_hdrExportPending) m_defaults.save = previousSave;
+                if (!m_finishing) m_defaults.save = previousSave;
             }
         });
         connect(m_editor, &AnnotationEditor::confirmRequested, this,
@@ -4060,7 +3578,6 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     m_recordError.clear();
     m_editor->setGeometry(rect());
     m_editor->setRegionResizeBounds(!m_scrollResult && m_mode == hyprcapture::CaptureMode::Region ? regionCaptureBounds() : QRect());
-    m_editor->setHdrEnabled(m_defaults.screenshotFormat == "heic");
     m_editor->setSaveActionVisible(!m_defaults.save);
     m_editor->setImage(image, false);
     m_editor->setImageDisplayRect(m_editImageRect);
@@ -4072,13 +3589,11 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     update();
     emit editingChanged(true);
     traceTiming("overlay.editor_ready");
-    if (capturedImage.isNull()) queueHdrEditBase();
-    updateHdrEditBackdrop();
     beginScrollCapture();
 }
 
 void CaptureOverlay::refreshInPlaceImage() {
-    if (!m_editing || !m_editor || m_hdrExportPending)
+    if (!m_editing || !m_editor)
         return;
     auto image = m_scrollResult ? renderScrollResultImage() : renderResultImage();
     if (image.isNull()) {
@@ -4086,11 +3601,6 @@ void CaptureOverlay::refreshInPlaceImage() {
         updateStatus();
         return;
     }
-    if (m_scrollResult) {
-        invalidateHdrEditBase();
-        m_editHdrBase = renderScrollResultImage(true);
-        applyHdrWatermark(m_editHdrBase, m_defaults);
-    } else queueHdrEditBase();
     hyprcapture::ui::applyWatermark(image, m_defaults);
     if (m_scrollResult)
         m_editor->setScrollImage(image, m_scrollLayout, false);
@@ -4107,14 +3617,11 @@ void CaptureOverlay::leaveInPlaceEdit() {
         return;
     m_editing = false;
     m_perMonitorGeometry = {};
-    invalidateHdrEditBase();
     m_scrollResult = false;
     m_scrollOriginal = {}; m_scrollFirstFrame = {};
-    m_scrollHdrOriginal = {}; m_scrollSdrImage = {};
+    m_scrollSdrImage = {};
     m_toolbar->show();
     m_editor->hide();
-    m_hdrEditBackdrop.reset();
-    m_hdrEditCompositeBackdrop.reset();
     m_editedOutput = {};
     m_fullscreenClientSelected = false;
     m_dragStart = {};
@@ -4132,18 +3639,7 @@ void CaptureOverlay::exportInPlaceImage() {
     if (!m_editing || m_finishing || !m_editor || m_scrolling)
         return;
     if(m_scrollController) { auto* controller=m_scrollController; m_scrollController=nullptr; controller->disconnect(this); delete controller; }
-    if (m_defaults.screenshotFormat == "heic" && m_hdrBasePending) {
-        m_hdrExportPending = true;
-        traceTiming("overlay.hdr_export_wait");
-        // Freeze annotation and capture options for this deferred request.
-        hideOptionPopups();
-        m_editor->setEnabled(false);
-        m_toolbar->setEnabled(false);
-        // Cancel remains available through the overlay Escape handler.
-        return;
-    }
     m_editedOutput = m_editor->resultImage();
-    m_editedHdrOutput = m_defaults.screenshotFormat == "heic" ? m_editor->resultImageOn(m_editHdrBase) : QImage{};
     if (m_editedOutput.isNull())
         return;
     m_finishing = true;
@@ -4311,26 +3807,6 @@ void CaptureOverlay::renderAndSaveCapture() {
         return;
     }
 
-    QImage hdrImage;
-    if (m_defaults.screenshotFormat == "heic" && (m_defaults.save || m_defaults.clipboard || m_defaults.showThumbnail)) {
-        hdrImage = edited ? m_editedHdrOutput : renderResultImage(true);
-        if (hdrImage.isNull() || !hyprcapture::ui::hdrHeicAvailable()) {
-            m_finishing = false;
-            m_recordError = tr("HDR capture data or an encoder is unavailable. Choose SDR output.");
-            if (m_editor) m_editor->setEnabled(true);
-            if (m_toolbar) m_toolbar->setEnabled(true);
-            show(); updateStatus();
-            return;
-        }
-        if (!edited && !m_defaults.watermark.empty()) {
-            QImage layer(image.size(), QImage::Format_ARGB32_Premultiplied);
-            layer.fill(Qt::transparent);
-            hyprcapture::ui::applyWatermark(layer, m_defaults);
-            QPainter p(&hdrImage);
-            p.drawImage(QPoint(0, 0), hyprcapture::ui::sdrToHdr(layer));
-        }
-    }
-
     QElapsedTimer watermarkTimer;
     watermarkTimer.start();
     if (!edited)
@@ -4348,7 +3824,7 @@ void CaptureOverlay::renderAndSaveCapture() {
     if (m_defaults.showThumbnail && m_defaults.save && !edited) {
         const QString previewPath = saveThumbnailPreview(image, m_defaults);
         if (!previewPath.isEmpty()) {
-            showThumbnail(previewPath, targetPath, restoreClipboardPath, hdrImage);
+            showThumbnail(previewPath, targetPath, restoreClipboardPath);
             thumbnailStarted = true;
         }
     }
@@ -4367,7 +3843,6 @@ void CaptureOverlay::renderAndSaveCapture() {
     }
 
     saveImage(image,
-              hdrImage,
               clipboardSnapshot,
               m_defaults.save ? plannedOutputPath : targetPath,
               restoreClipboardPath,
@@ -4377,7 +3852,6 @@ void CaptureOverlay::renderAndSaveCapture() {
 }
 
 void CaptureOverlay::saveImage(const QImage& image,
-                               const QImage& hdrImage,
                                hyprcapture::ui::ClipboardSnapshotData clipboardSnapshot,
                                const QString& outputPath,
                                const QString& restoreClipboardPath,
@@ -4386,40 +3860,35 @@ void CaptureOverlay::saveImage(const QImage& image,
                                hyprcapture::FilenameMetadata filenameMetadata) {
     const auto defaults = m_defaults;
     const bool edited = !m_editedOutput.isNull();
-    std::vector<std::pair<QImage, QImage>> otherScreens;
+    std::vector<QImage> otherScreens;
     if (defaults.save && perMonitorScreenshot()) {
         const QRect mainScreen = localToDesktopLogicalRect(fullscreenCaptureRect());
-        const auto append = [&](QImage sdr, QImage hdr) {
+        const auto append = [&](QImage sdr) {
             hyprcapture::ui::applyWatermark(sdr, defaults);
-            if (!hdr.isNull()) applyHdrWatermark(hdr, defaults);
-            otherScreens.emplace_back(std::move(sdr), std::move(hdr));
+            otherScreens.push_back(std::move(sdr));
         };
         if (m_monitorArtifacts.empty()) {
             const auto* primary = QGuiApplication::screenAt(mainScreen.center());
             for (const auto* screen : QGuiApplication::screens())
-                if (screen != primary) append(renderFallbackMonitor(screen), {});
+                if (screen != primary) append(renderFallbackMonitor(screen));
         } else {
             const auto* primary = fullscreenMonitorArtifact(mainScreen);
             for (const auto& artifact : m_monitorArtifacts) {
                 if (&artifact == primary) continue;
-                const auto render = [&](bool hdr) {
-                    return renderDesktopSnapshot(artifact.logicalGeometry, hdr, std::span(&artifact, 1),
-                                                 m_hasHdrScreen, defaults.includeCursor);
-                };
-                append(render(false), defaults.screenshotFormat == "heic" ? render(true) : QImage{});
+                append(renderDesktopSnapshot(artifact.logicalGeometry, std::span(&artifact, 1), defaults.includeCursor));
             }
         }
     }
 
     QPointer<CaptureOverlay> overlay(this);
     auto* app = qApp; // The overlay joins the worker before the application is destroyed.
-    m_saveWorker.reset(QThread::create([overlay, app, image, hdrImage, defaults, edited, outputPath, restoreClipboardPath,
+    m_saveWorker.reset(QThread::create([overlay, app, image, defaults, edited, outputPath, restoreClipboardPath,
                                        thumbnailStarted, mode, filenameMetadata, otherScreens = std::move(otherScreens),
                                        clipboardSnapshot = std::move(clipboardSnapshot)] {
         QElapsedTimer totalTimer;
         totalTimer.start();
         auto result = std::shared_ptr<CaptureOutputResult>(new CaptureOutputResult(
-            writeCaptureOutput(image, hdrImage, defaults, clipboardSnapshot, outputPath, restoreClipboardPath)),
+            writeCaptureOutput(image, defaults, clipboardSnapshot, outputPath, restoreClipboardPath)),
             [](CaptureOutputResult* result) {
                 if (result->temporaryClipboardFile) QFile::remove(result->clipboardPath);
                 hyprcapture::ui::discardClipboardSnapshot(result->restoreClipboardPath);
@@ -4431,28 +3900,25 @@ void CaptureOverlay::saveImage(const QImage& image,
             auto additional = defaults;
             additional.clipboard = false;
             additional.showThumbnail = false;
-            for (const auto& [sdr, hdr] : otherScreens) {
+            for (const auto& sdr : otherScreens) {
                 const QString path = plannedCaptureOutputPath(additional, qString(filenameMetadata.windowClass), qString(filenameMetadata.windowTitle));
-                auto saved = writeCaptureOutput(sdr, hdr, additional, {}, path, {});
+                auto saved = writeCaptureOutput(sdr, additional, {}, path, {});
                 if (!saved.savedPath.isEmpty()) savedScreens << saved.savedPath;
                 else extraScreenFailed = true;
             }
         }
         traceTiming(QStringLiteral("output_worker_total"), totalTimer.elapsed());
-        QMetaObject::invokeMethod(app, [overlay, image, hdrImage, result, thumbnailStarted, defaults, mode,
+        QMetaObject::invokeMethod(app, [overlay, image, result, thumbnailStarted, defaults, mode,
                                        filenameMetadata, edited, outputPath, savedScreens, extraScreenFailed] {
             if (!overlay || overlay->m_captureAborted) return;
             overlay->m_saveWorker->wait();
             overlay->m_saveWorker.reset();
             traceTiming(QStringLiteral("output_ready"));
-            const bool heic = defaults.screenshotFormat == "heic" && defaults.hdrClipboardFormat == "heic";
             if (result->saveError.isEmpty() && result->clipboardRequested) {
                 const bool copied = hyprcapture::ui::copyImageFileToClipboardDetached(
-                    result->clipboardPath, heic ? QStringLiteral("image/heic") : QStringLiteral("image/png"),
+                    result->clipboardPath, QStringLiteral("image/png"),
                     result->temporaryClipboardFile, result->restoreClipboardPath);
-                if (!copied && heic)
-                    result->saveError = QStringLiteral("Could not copy HDR HEIC to the clipboard. Check that wl-copy is installed.");
-                else if (!copied)
+                if (!copied)
                     hyprcapture::ui::copyImageToClipboard(image);
             }
             if ((defaults.save && result->savedPath != outputPath) || !result->saveError.isEmpty()) {
@@ -4466,7 +3932,7 @@ void CaptureOverlay::saveImage(const QImage& image,
                 overlay->updateStatus();
                 return;
             }
-            const auto complete = [self = overlay.data(), image, hdrImage, result, thumbnailStarted, defaults, mode,
+            const auto complete = [self = overlay.data(), image, result, thumbnailStarted, defaults, mode,
                                    filenameMetadata, savedScreens, extraScreenFailed] {
                 if (defaults.save)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, result->savedPath);
@@ -4475,8 +3941,7 @@ void CaptureOverlay::saveImage(const QImage& image,
                 if (extraScreenFailed)
                     hyprcapture::ui::showNotification(tr("HyprCapture"), tr("Could not save one or more monitor images."));
                 if (result->showThumbnail && !thumbnailStarted)
-                    self->showThumbnail(defaults.screenshotFormat == "heic" ? saveThumbnailPreview(image, self->m_defaults) : result->savedPath,
-                                        result->savedPath, result->restoreClipboardPath, hdrImage, image);
+                    self->showThumbnail(result->savedPath, result->savedPath, result->restoreClipboardPath);
                 result->restoreClipboardPath.clear(); // The thumbnail now owns the snapshot.
                 qApp->quit();
             };
@@ -4491,13 +3956,11 @@ void CaptureOverlay::saveImage(const QImage& image,
     m_saveWorker->start();
 }
 
-void CaptureOverlay::showThumbnail(const QString& previewPath, const QString& targetPath, const QString& restoreClipboardPath, const QImage& hdrPreview, const QImage& fullImage) {
+void CaptureOverlay::showThumbnail(const QString& previewPath, const QString& targetPath, const QString& restoreClipboardPath) {
     if (previewPath.isEmpty())
         return;
 
     QStringList args{"--thumbnail-window", previewPath, "--thumbnail-timeout-ms", QString::number(m_defaults.thumbnailTimeoutMs)};
-    const QString hdrPath = hyprcapture::ui::saveHdrThumbnail(hdrPreview);
-    if (!hdrPath.isEmpty()) args << "--thumbnail-hdr-preview" << hdrPath;
     args << "--thumbnail-monitor" << qString(m_defaults.thumbnailMonitor);
     for (const auto &argument : hyprcapture::thumbnailStyleArguments(m_defaults))
         args << qString(argument);
@@ -4515,38 +3978,22 @@ void CaptureOverlay::showThumbnail(const QString& previewPath, const QString& ta
     filename.replace("%", "%%");
     saveSession.defaults.filenameTemplate = filename.toStdString();
     const auto requestPath = hyprcapture::ui::runtimeFile("thumbnail-save", ".json");
-    QString fullSdrPath, fullHdrPath;
-    if (!m_defaults.save && m_defaults.screenshotFormat == "heic") {
-        fullSdrPath = hyprcapture::ui::runtimeFile("thumbnail-save-sdr", ".png");
-        if (!hyprcapture::ui::savePrivatePng(fullImage, fullSdrPath)) fullSdrPath.clear();
-        fullHdrPath = hyprcapture::ui::saveHdrThumbnail(hdrPreview, true);
-    }
-    if (writePrivateTextFile(requestPath, QByteArray::fromStdString(hyprcapture::encodeSessionJson(saveSession)))) {
+    if (writePrivateTextFile(requestPath, QByteArray::fromStdString(hyprcapture::encodeSessionJson(saveSession))))
         args << "--thumbnail-save-session" << requestPath;
-        if (!fullSdrPath.isEmpty()) args << "--thumbnail-save-sdr" << fullSdrPath;
-        if (!fullHdrPath.isEmpty()) args << "--thumbnail-save-hdr" << fullHdrPath;
-    }
-    if (!targetPath.isEmpty()) {
+    if (!targetPath.isEmpty())
         args << "--thumbnail-target" << targetPath;
-        if (m_defaults.screenshotFormat == "heic" && m_defaults.hdrDragFormat == "sdr") {
-            const QString dragPath = sdrCaptureOutputPath(m_defaults, targetPath);
-            args << "--thumbnail-drag-target" << dragPath;
-        }
-    }
     const QString deleteRoot = thumbnailDeleteRoot(m_defaults);
     if (!deleteRoot.isEmpty())
         args << "--thumbnail-delete-root" << deleteRoot;
     if (!restoreClipboardPath.isEmpty())
         args << "--restore-clipboard" << restoreClipboardPath;
     if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args)) {
-        for (const auto& path : {hdrPath, requestPath, fullSdrPath, fullHdrPath})
-            if (!path.isEmpty()) QFile::remove(path);
+        if (!requestPath.isEmpty()) QFile::remove(requestPath);
     }
     traceTiming(QStringLiteral("thumbnail_started"));
 }
 
 void CaptureOverlay::cancelCapture() {
-    invalidateHdrEditBase();
     m_finishing = true;
     if (m_editing && m_editor) {
         m_editor->setEnabled(false);

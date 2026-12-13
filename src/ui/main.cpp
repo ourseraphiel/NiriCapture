@@ -6,10 +6,8 @@
 #include "ui/result_thumbnail.hpp"
 #include "ui/thumbnail_style.hpp"
 #include "ui/capture_output.hpp"
-#include "ui/hdr_thumbnail.hpp"
 #include "ui/i18n.hpp"
 #include "ui/pinned_image.hpp"
-#include "ui/hdr_backdrop.hpp"
 #include "ui/screenshot_notification.hpp"
 
 #include <LayerShellQt/Shell>
@@ -164,10 +162,6 @@ class ResultThumbnailCollection {
         }
     }
 
-    void setHdrImage(const QImage& image) {
-        for (const auto& thumbnail : m_thumbnails) thumbnail->setHdrImage(image);
-    }
-
     void setDragPath(const QString& path) {
         for (const auto& thumbnail : m_thumbnails) thumbnail->setDragPath(path);
     }
@@ -264,12 +258,6 @@ int main(int argc, char** argv) {
         {"window-wheel-scope", "Window wheel selection scope: workspace or under-cursor.", "scope", "workspace"},
         {"fullscreen-preview-rounding", "Fullscreen preview rounding: auto, 0, or logical pixels.", "rounding", "auto"},
         {"save-dir", "Save directory.", "path", "$XDG_PICTURES_DIR/Screenshots"},
-        {"screenshot-format", "Legacy screenshot format: png or heic.", "format", "png"},
-        {"screenshot-mode", "Default screenshot mode: sdr or hdr.", "mode"},
-        {"show-hdr-control", "Show the SDR/HDR segmented control.", "bool", "1"},
-        {"hdr-save-sdr", "Also save SDR PNG alongside HDR HEIC.", "bool", "0"},
-        {"hdr-drag-format", "HDR drag format: heic or sdr.", "format", "heic"},
-        {"hdr-clipboard-format", "HDR clipboard format: heic or sdr.", "format", "heic"},
         {"filename-template", "Filename strftime template with {window_class}/{window_title}.", "template", "Screenshot-%Y-%m-%d-%H%M%S.png"},
         {"notification-title-template", "Screenshot notification title template.", "template", "Screenshot captured"},
         {"notification-body-template", "Screenshot notification body template.", "template", "Saved {filename} ({window_title})"},
@@ -292,8 +280,6 @@ int main(int argc, char** argv) {
         {"session-json-file", "Private compositor session metadata file.", "path"},
         {"thumbnail-save-session", "Private capture settings for manual save.", "path"},
         {"thumbnail-save-sdr", "Full resolution SDR capture for manual save.", "path"},
-        {"thumbnail-save-hdr", "Full resolution HDR capture for manual save.", "path"},
-        {"thumbnail-hdr-preview", "Private HDR thumbnail pixels.", "path"},
         {"thumbnail-window", "Show a normal thumbnail window for an image path.", "path"},
         {"thumbnail-target", "Path opened or deleted by a thumbnail preview.", "path"},
         {"thumbnail-drag-target", "File representation used for dragging.", "path"},
@@ -383,7 +369,6 @@ int main(int argc, char** argv) {
         ResultThumbnailCollection thumbnails(pixmap, thumbnailTarget, parser.value("restore-clipboard"), parser.value("thumbnail-delete-root"),
                                              boundedInt(parser.value("thumbnail-timeout-ms"), 5000, 0, MAX_THUMBNAIL_TIMEOUT_MS), false,
                                              thumbnailScreens(parser.value("thumbnail-monitor")), thumbnailDefaults);
-        thumbnails.setHdrImage(hyprcapture::ui::takeHdrThumbnail(parser.value("thumbnail-hdr-preview")));
         thumbnails.setDragPath(parser.value("thumbnail-drag-target"));
         const auto saveRequest = parser.value("thumbnail-save-session");
         if (hyprcapture::ui::isPrivateRuntimeFile(saveRequest, 8 * 1024 * 1024)) {
@@ -401,7 +386,6 @@ int main(int argc, char** argv) {
                         const auto sdr = parser.value("thumbnail-save-sdr");
                         capture->image = hyprcapture::ui::isPrivateRuntimeFile(sdr, 512LL * 1024 * 1024) ? QImage(sdr) : QImage(thumbnailTarget);
                         if (hyprcapture::ui::isPrivateRuntimePath(sdr)) QFile::remove(sdr);
-                        capture->hdrImage = hyprcapture::ui::takeHdrThumbnail(parser.value("thumbnail-save-hdr"), true);
                     }
                     thumbnails.setSaveCapture(capture);
                 }
@@ -446,19 +430,6 @@ int main(int argc, char** argv) {
         hyprcapture::parseWindowWheelScope(parser.value("window-wheel-scope").toStdString(), defaults.windowWheelScope);
     defaults.fullscreenPreviewRounding = parser.value("fullscreen-preview-rounding").toStdString();
     defaults.saveDir = parser.value("save-dir").toStdString();
-    defaults.screenshotFormat = parser.value("screenshot-format").toStdString();
-    if (defaults.screenshotFormat != "png" && defaults.screenshotFormat != "heic") parser.showHelp(1);
-    if (parser.isSet("screenshot-mode")) {
-        const auto mode = parser.value("screenshot-mode");
-        if (mode != "sdr" && mode != "hdr") parser.showHelp(1);
-        defaults.screenshotFormat = mode == "hdr" ? "heic" : "png";
-    }
-    defaults.showHdrControl = flagValue(parser, "show-hdr-control", defaults.showHdrControl);
-    defaults.hdrSaveSdr = flagValue(parser, "hdr-save-sdr", defaults.hdrSaveSdr);
-    defaults.hdrDragFormat = parser.value("hdr-drag-format").toStdString();
-    defaults.hdrClipboardFormat = parser.value("hdr-clipboard-format").toStdString();
-    if ((defaults.hdrDragFormat != "heic" && defaults.hdrDragFormat != "sdr") ||
-        (defaults.hdrClipboardFormat != "heic" && defaults.hdrClipboardFormat != "sdr")) parser.showHelp(1);
     defaults.filenameTemplate = parser.value("filename-template").toStdString();
     defaults.notificationTitleTemplate = parser.value("notification-title-template").toStdString();
     defaults.notificationBodyTemplate = parser.value("notification-body-template").toStdString();

@@ -1,7 +1,6 @@
 #include "ui/annotation_editor.hpp"
 #include "ui/material_icon.hpp"
 #include "ui/touch_gesture.hpp"
-#include "ui/hdr_backdrop.hpp"
 #include <QtCore/qfloat16.h>
 #include <QPointingDevice>
 
@@ -121,241 +120,47 @@ class AnnotationEditorTest final : public QObject {
   private slots:
     void layeredInkPreservesExportAndSelectsExactFallback() {
         defaults();
-        AnnotationEditor editor; initialize(editor,image()); editor.setHdrEnabled(true);
-        QImage hdr(image().size(),QImage::Format_RGBA16FPx4_Premultiplied); hdr.fill(Qt::white);
+        AnnotationEditor editor; initialize(editor,image());
         auto* canvas=editor.findChild<QWidget*>("annotationCanvas");
         selectTool(editor,5); drag(editor,{31,33},{101,81});
-        QVERIFY(!editor.needsHdrAnnotationComposition());
-        const auto sdr=editor.resultImage(); const auto linear=editor.resultImageOn(hdr);
+        const auto sdr=editor.resultImage();
         editor.setExternalImagePresentation(true,false);
         QVERIFY(!editor.externalAnnotationPresentation());
         const auto ink=canvas->grab().toImage();
         QVERIFY(ink.pixelColor(displayed({66,57})).alpha()>0);
         QCOMPARE(ink.pixelColor(displayed({180,120})).alpha(),0);
-        QCOMPARE(editor.resultImage(),sdr); QCOMPARE(editor.resultImageOn(hdr),linear);
+        QCOMPARE(editor.resultImage(),sdr);
         editor.setExternalImagePresentation(true,true);
         QCOMPARE(canvas->grab().toImage().pixelColor(displayed({66,57})).alpha(),0);
-        QCOMPARE(editor.resultImageOn(hdr),linear);
+        QCOMPARE(editor.resultImage(),sdr);
         editor.setExternalImagePresentation(true,false);
-        editor.findChild<QSlider*>("annotationHdrGain")->setValue(400);
         drag(editor,{41,43},{111,91});
-        QVERIFY(editor.needsHdrAnnotationComposition());
-        const auto gain=editor.resultImageOn(hdr);
-        editor.setExternalImagePresentation(false); QCOMPARE(editor.resultImageOn(hdr),gain);
-        editor.setExternalImagePresentation(true,true); QCOMPARE(editor.resultImageOn(hdr),gain);
-        editor.undo(); QVERIFY(!editor.needsHdrAnnotationComposition());
-        QCOMPARE(editor.resultImageOn(hdr),linear);
-        editor.redo(); QVERIFY(editor.needsHdrAnnotationComposition());
-        editor.clearAnnotations(); editor.findChild<QSlider*>("annotationHdrGain")->setValue(100);
-        selectTool(editor,9); drag(editor,{31,33},{101,81}); QVERIFY(editor.needsHdrAnnotationComposition());
+        const auto mixed=editor.resultImage();
+        editor.setExternalImagePresentation(false); QCOMPARE(editor.resultImage(),mixed);
+        editor.setExternalImagePresentation(true,true); QCOMPARE(editor.resultImage(),mixed);
+        editor.undo(); QCOMPARE(editor.resultImage(),sdr);
+        editor.redo(); QCOMPARE(editor.resultImage(),mixed);
         editor.clearAnnotations();
-        // Even gain>1 Spotlight is only translucent black, independent of base.
-        editor.findChild<QSlider*>("annotationHdrGain")->setValue(400);
+        selectTool(editor,9); drag(editor,{31,33},{101,81});
+        editor.clearAnnotations();
+        // Spotlight is only translucent black, independent of base.
         selectTool(editor,10); drag(editor,{31,33},{101,81});
-        QVERIFY(!editor.needsHdrAnnotationComposition());
         editor.setExternalImagePresentation(true,false);
         const auto mask=canvas->grab().toImage().pixelColor(displayed({180,120}));
         QCOMPARE(mask.red(),0); QCOMPARE(mask.green(),0); QCOMPARE(mask.blue(),0); QVERIFY(mask.alpha()>0);
     }
 
-    void previewDamageIncludesResetUndoAndSkippedSnapshots() {
-        defaults(); AnnotationEditor editor; initialize(editor,image());
-        QImage hdr(image().size(),QImage::Format_RGBA16FPx4_Premultiplied); hdr.fill(Qt::white);
-        auto first=editor.pqPreviewFrameRendererOn(hdr,173)();
-        QCOMPARE(first.damage,QRegion(hdr.rect()));
-        selectTool(editor,5); drag(editor,{31,33},{71,53});
-        auto ink=editor.pqPreviewFrameRendererOn(hdr,173)();
-        QVERIFY(!ink.damage.isEmpty()); QVERIFY(ink.damage.boundingRect().width()<hdr.width());
-        QCOMPARE(ink.pixels,hyprcapture::ui::hdrToPq10(editor.previewImageOn(hdr),nullptr,173));
-        auto same=editor.pqPreviewFrameRendererOn(hdr,173)(); QVERIFY(same.damage.isEmpty());
-        QCOMPARE(same.pixels.cacheKey(),ink.pixels.cacheKey());
-        editor.undo(); auto undo=editor.pqPreviewFrameRendererOn(hdr,173)();
-        QVERIFY(undo.damage.contains(ink.damage.boundingRect()));
-        QCOMPARE(undo.pixels,first.pixels);
-    }
-
     void layeredTransparentInkOverlapsLikeSdr() {
         defaults(); AnnotationEditor editor; initialize(editor,image());
-        editor.setHdrEnabled(true); editor.setExternalImagePresentation(true,false);
+        editor.setExternalImagePresentation(true,false);
         selectTool(editor,6);
         drag(editor,{31,33},{101,81}); drag(editor,{31,33},{101,81});
-        QVERIFY(!editor.needsHdrAnnotationComposition());
         auto* canvas=editor.findChild<QWidget*>("annotationCanvas");
         const auto ink=canvas->grab().toImage().pixelColor(displayed({66,57}));
         const auto sdr=editor.resultImage().pixelColor(66,57);
         QCOMPARE(ink,sdr);
         QVERIFY(ink.alpha()>130 && ink.alpha()<150); // Two 85/255 alpha strokes.
         QCOMPARE(canvas->grab().toImage().pixelColor(displayed({180,120})).alpha(),0);
-    }
-
-    void immutableBaseSeedsHdrCacheWithoutCapturingInk() {
-        defaults(); AnnotationEditor editor; initialize(editor,image());
-        QImage hdr(image().size(),QImage::Format_RGBA16FPx4_Premultiplied); hdr.fill(Qt::white);
-        selectTool(editor,5); drag(editor,{31,33},{71,53});
-        const auto base=editor.pqPreviewFrameRendererOn(hdr,173,true)();
-        QCOMPARE(base.pixels,hyprcapture::ui::hdrToPq10(hdr,nullptr,173));
-        auto composite=editor.pqPreviewFrameRendererOn(hdr,173)();
-        QVERIFY(composite.damage.boundingRect().width()<hdr.width());
-        QCOMPARE(composite.pixels,hyprcapture::ui::hdrToPq10(editor.previewImageOn(hdr),nullptr,173));
-        QCOMPARE(base.pixels,hyprcapture::ui::hdrToPq10(hdr,nullptr,173));
-    }
-
-    void cachedPqPreviewMatchesFullRenderer_data() {
-        QTest::addColumn<int>("format");
-        QTest::newRow("fp16-straight") << int(QImage::Format_RGBA16FPx4);
-        QTest::newRow("fp16-premultiplied") << int(QImage::Format_RGBA16FPx4_Premultiplied);
-        QTest::newRow("fp32-straight") << int(QImage::Format_RGBA32FPx4);
-        QTest::newRow("fp32-premultiplied") << int(QImage::Format_RGBA32FPx4_Premultiplied);
-    }
-    void cachedPqPreviewMatchesFullRenderer() {
-        QFETCH(int, format);
-        defaults();
-        AnnotationEditor editor;
-        initialize(editor, image());
-        editor.setHdrEnabled(true);
-        QImage hdr(image().size(), QImage::Format_RGBA16FPx4);
-        // HDR highlights, negative wide-gamut channels and partial alpha.
-        for (int y = 0; y < hdr.height(); ++y) {
-            auto* row = reinterpret_cast<qfloat16*>(hdr.scanLine(y));
-            for (int x = 0; x < hdr.width(); ++x) {
-                row[x*4] = qfloat16(4.0F * x / hdr.width());
-                row[x*4+1] = qfloat16(-0.15F);
-                row[x*4+2] = qfloat16(0.7F);
-                row[x*4+3] = qfloat16(float((x + y) % 5) / 4);
-            }
-        }
-        hdr = hdr.convertToFormat(QImage::Format(format));
-        hdr.setColorSpace(QColorSpace::SRgbLinear);
-        const QImage original = hdr.copy();
-        const auto verify = [&](float reference = 173) {
-            const QImage exported = editor.resultImageOn(hdr);
-            const QImage sdr = editor.resultImage();
-            const auto expected = hyprcapture::ui::hdrToPq10(editor.previewImageOn(hdr), nullptr, reference);
-            float peak = 0;
-            const auto actual = editor.pqPreviewRendererOn(hdr, reference)(&peak);
-            if (actual != expected && actual.size() == expected.size()) {
-                bool found = false;
-                for (int y = 0; y < actual.height() && !found; ++y)
-                    for (int x = 0; x < actual.width(); ++x)
-                        if (actual.pixel(x, y) != expected.pixel(x, y)) {
-                            qWarning("First PQ difference at %d,%d: %08x vs %08x", x, y, actual.pixel(x, y), expected.pixel(x, y));
-                            found = true; break;
-                        }
-            }
-            QCOMPARE(actual, expected);
-            QCOMPARE(editor.resultImageOn(hdr), exported);
-            QCOMPARE(editor.resultImage(), sdr);
-            QCOMPARE(hdr, original);
-            QVERIFY(peak >= 0);
-            // No detachment or full-frame work for an unchanged snapshot.
-            QCOMPARE(editor.pqPreviewRendererOn(hdr, reference)(nullptr).cacheKey(), actual.cacheKey());
-        };
-        verify();
-        auto* canvas = editor.findChild<QWidget*>("annotationCanvas");
-        for (int tool : {1, 2, 3, 4, 5, 6, 8, 9, 10}) {
-            selectTool(editor, tool);
-            if (tool == 1) chooseVariant(editor, 1, "annotationVariantRectFilled");
-            if (tool == 3) chooseVariant(editor, 3, "annotationVariantArrowDoubleCurved");
-            QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, displayed({31, 33}));
-            QTest::mouseMove(canvas, displayed({105, 83}));
-            verify(); // Active draft, overlapping earlier objects.
-            QTest::mouseMove(canvas, displayed({211, 129}));
-            verify(); // Both old and new bounds must be recomposed.
-            QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, displayed({211, 129}));
-            verify();
-            editor.undo(); verify(); editor.redo(); verify();
-        }
-        editor.clearAnnotations(); verify();
-        selectTool(editor, 5); drag(editor, {31, 33}, {71, 53}); verify();
-        selectTool(editor, 0);
-        drag(editor, {51, 43}, {171, 123}); verify(); // Disjoint old/new ink.
-        QTest::keyClick(canvas, Qt::Key_Delete); verify();
-        selectTool(editor, 7);
-        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed({21, 29}));
-        auto* input = editor.findChild<QPlainTextEdit*>("annotationTextInput");
-        QVERIFY(input);
-        input->setPlainText("Italic fj\nHDR text");
-        verify(); // Active native text editor is excluded from HDR preview.
-        QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(1, 1));
-        verify();
-        editor.findChild<QSlider*>("annotationHdrGain")->setValue(400);
-        editor.setHdrEnabled(false); verify(); editor.setHdrEnabled(true); verify();
-        verify(203); // Reference-white change invalidates cached base/checker.
-        hdr.fill(QColor::fromRgbF(0.3, 0.4, 0.5, 0.5));
-        const auto expected = hyprcapture::ui::hdrToPq10(editor.previewImageOn(hdr), nullptr, 173);
-        QCOMPARE(editor.pqPreviewRendererOn(hdr, 173)(nullptr), expected);
-    }
-
-    void cachedPqImagesRemainImmutableDuringViewAndContentChanges() {
-        AnnotationEditor editor; initialize(editor, image());
-        QImage hdr(image().size(), QImage::Format_RGBA16FPx4_Premultiplied);
-        hdr.fill(Qt::white);
-        selectTool(editor, 5); drag(editor, {31, 33}, {101, 81});
-        const QImage before = editor.pqPreviewRendererOn(hdr, 173)(nullptr);
-        const QImage expected = before.copy();
-        editor.setImageDisplayRect({10, 20, 300, 200});
-        QCOMPARE(editor.pqPreviewRendererOn(hdr, 173)(nullptr).cacheKey(), before.cacheKey());
-        editor.clearAnnotations();
-        QVERIFY(editor.pqPreviewRendererOn(hdr, 173)(nullptr) != before);
-        QCOMPARE(before, expected); // A queued upload can retain an older frame.
-    }
-
-    void cachedEditorPqKeepsCapturedWhiteAndSeparateMasteringPeak() {
-        for (float reference : {80.F, 173.F}) {
-            AnnotationEditor editor; initialize(editor, image());
-            QImage hdr(image().size(), QImage::Format_RGBA16FPx4);
-            hdr.fill(QColor::fromRgbF(.5, .5, .5));
-            // QColor cannot express the >1 linear channels of 173-nit white.
-            for (int y = 0; y < hdr.height(); ++y) {
-                auto* row = reinterpret_cast<qfloat16*>(hdr.scanLine(y));
-                for (int x = 0; x < hdr.width(); ++x)
-                    for (int c = 0; c < 3; ++c) row[x*4+c] = qfloat16(reference / 80);
-            }
-            float peak = 0;
-            const auto pq = editor.pqPreviewRendererOn(hdr, reference)(&peak);
-            QCOMPARE(pq, hyprcapture::ui::hdrToPq10(hdr, nullptr, reference));
-            const auto levels = hyprcapture::ui::hdrPresentationLuminances(false, peak, reference);
-            QCOMPARE(levels.encodingMaximum, 10000U);
-            QCOMPARE(levels.reference, uint32_t(reference));
-            QVERIFY(levels.masteringMaximum >= reference);
-            QVERIFY(levels.masteringMaximum <= reference + 1);
-        }
-    }
-
-    void cachedPqPreviewSnapshotSurvivesEditor() {
-        QImage hdr(image().size(), QImage::Format_RGBA16FPx4);
-        hdr.fill(Qt::white);
-        std::function<QImage(float*)> render;
-        QImage expected;
-        {
-            AnnotationEditor editor; initialize(editor, image());
-            selectTool(editor, 5); drag(editor, {31, 33}, {101, 81});
-            render = editor.pqPreviewRendererOn(hdr, 173);
-            expected = hyprcapture::ui::hdrToPq10(editor.previewImageOn(hdr), nullptr, 173);
-            editor.clearAnnotations();
-        }
-        auto worker = std::async(std::launch::async, [render] { return render(nullptr); });
-        QCOMPARE(worker.get(), expected);
-    }
-
-    void externalHdrBaseOnlyChangesPresentation() {
-        AnnotationEditor editor;
-        const QImage source=image(QSize(240,160),Qt::white);
-        initialize(editor,source);
-        auto* canvas=editor.findChild<QWidget*>("annotationCanvas");
-        QVERIFY(canvas);
-        QCOMPARE(canvas->grab().toImage().pixelColor(displayed(QPoint(60,60))),QColor(Qt::white));
-        editor.setExternalImagePresentation(true);
-        QVERIFY(editor.externalImagePresentation());
-        QApplication::processEvents();
-        QVERIFY(canvas->grab().toImage().pixelColor(displayed(QPoint(60,60)))!=QColor(Qt::white));
-        QCOMPARE(editor.resultImage(),source);
-        selectTool(editor,5);
-        drag(editor,QPoint(30,30),QPoint(90,70));
-        QVERIFY(editor.resultImage()!=source);
-        editor.setExternalImagePresentation(false);
-        QVERIFY(!editor.externalImagePresentation());
-        QCOMPARE(canvas->grab().toImage().pixelColor(displayed(QPoint(130,100))),QColor(Qt::white));
     }
 
     void touchGestureCancelsDraftAndRequiresAllFingersUp() {
@@ -425,14 +230,8 @@ class AnnotationEditorTest final : public QObject {
             const int expected=doc+40+(doc>=130?150:0);
             const auto result=editor.resultImage();
             QCOMPARE(result.pixelColor(200,expected),QColor("#ff5252"));
-            auto linear=output.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied);
-            linear.setColorSpace(QColorSpace::SRgbLinear);editor.setHdrEnabled(true);
-            const auto hdr=editor.resultImageOn(linear);
-            QVERIFY(!hdr.isNull());QVERIFY(hdr.pixelColor(200,expected).greenF()<.4F);
-            QCOMPARE(editor.previewRendererOn(linear)(),hdr);
-            QCOMPARE(editor.pqPreviewRendererOn(linear, 173)(nullptr), hyprcapture::ui::hdrToPq10(hdr, nullptr, 173));
-            editor.undo();QCOMPARE(editor.resultImage(),output);QCOMPARE(editor.resultImageOn(linear),linear);
-            editor.redo();QCOMPARE(editor.resultImage(),result);QCOMPARE(editor.resultImageOn(linear),hdr);
+            editor.undo();QCOMPARE(editor.resultImage(),output);
+            editor.redo();QCOMPARE(editor.resultImage(),result);
             QCOMPARE(editor.annotatedPreview(output,layout),result);
         }
     }
@@ -931,125 +730,6 @@ class AnnotationEditorTest final : public QObject {
         QVERIFY(reopened && reopened->isVisible());
         QVERIFY(reopened->toPlainText().startsWith("Visible text"));
         QTest::keyClick(reopened, Qt::Key_Escape);
-    }
-
-    void hdrPreviewIncludesDraftAndSwitchingKeepsGain() {
-        AnnotationEditor editor;
-        initialize(editor, image());
-        QVERIFY(!editor.hdrEnabled());
-        auto* gain = editor.findChild<QSlider*>("annotationHdrGain");
-        QVERIFY(gain && gain->isHidden());
-        editor.setHdrEnabled(true);
-        QVERIFY(!gain->isHidden());
-        gain->setValue(400);
-        selectTool(editor, 5);
-        auto* canvas = editor.findChild<QWidget*>("annotationCanvas");
-        QImage hdr(image().size(), QImage::Format_RGBA16FPx4);
-        hdr.fill(Qt::transparent);
-        hdr.setColorSpace(QColorSpace::SRgbLinear);
-        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(30,30)));
-        QTest::mouseMove(canvas, displayed(QPoint(90,70)));
-        QVERIFY(editor.previewImageOn(hdr) != editor.resultImageOn(hdr));
-        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(90,70)));
-        const QImage fullHdr = editor.resultImageOn(hdr);
-        auto renderSnapshot = editor.previewRendererOn(hdr);
-        const QImage snapshot = renderSnapshot();
-        const QImage sdr = editor.resultImage();
-        editor.setHdrEnabled(false);
-        QVERIFY(gain->isHidden());
-        QCOMPARE(gain->value(), 400);
-        QCOMPARE(editor.resultImage(), sdr);
-        QVERIFY(editor.resultImageOn(hdr) != fullHdr);
-        // A worker renders captured values even after the live editor changes mode.
-        auto worker = std::async(std::launch::async, renderSnapshot);
-        QCOMPARE(worker.get(), snapshot);
-        editor.setHdrEnabled(true);
-        QCOMPARE(editor.resultImageOn(hdr), fullHdr);
-        editor.undo();
-        QCOMPARE(editor.resultImage(), image());
-        editor.redo();
-        QCOMPARE(editor.resultImageOn(hdr), fullHdr);
-    }
-
-    void hdrGainRampTracksTextColorAndHidesWithPalette() {
-        AnnotationEditor editor;
-        editor.setHdrEnabled(true);
-        initialize(editor, image());
-        selectTool(editor, 7);
-        auto* canvas = editor.findChild<QWidget*>("annotationCanvas");
-        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(20, 30)));
-        auto* button = editor.findChild<QToolButton*>("annotationTextPaletteButton");
-        auto* gain = editor.findChild<QSlider*>("annotationTextHdrGain");
-        auto* color = editor.findChild<QLineEdit*>("annotationTextColor");
-        QVERIFY(button && gain && color);
-        QTest::mouseClick(button, Qt::LeftButton);
-        QVERIFY(gain->isVisible());
-        color->setText("#ff0000");
-        const QImage red = gain->grab().toImage();
-        color->setText("#0000ff");
-        const QImage blue = gain->grab().toImage();
-        QVERIFY(red != blue);
-        gain->setValue(400);
-        QVERIFY(gain->grab().toImage() != blue);
-        if (QGuiApplication::platformName() == "offscreen")
-            QVERIFY(!gain->property("hdrPreviewAvailable").toBool());
-        QTest::mouseClick(button, Qt::LeftButton);
-        QVERIFY(!gain->isVisible());
-    }
-
-    void hdrTextGainPreservesSdrAndUndo() {
-        AnnotationEditor editor;
-        editor.setHdrEnabled(true);
-        const QImage source = image();
-        initialize(editor, source);
-        selectTool(editor, 7);
-        auto* canvas = editor.findChild<QWidget*>("annotationCanvas");
-        auto* gain = editor.findChild<QSlider*>("annotationHdrGain");
-        QVERIFY(gain);
-        QCOMPARE(gain->value(), 100);
-        gain->setValue(200);
-        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(20, 30)));
-        auto* input = editor.findChild<QPlainTextEdit*>("annotationTextInput");
-        auto* textGain = editor.findChild<QSlider*>("annotationTextHdrGain");
-        QVERIFY(input && textGain);
-        QCOMPARE(textGain->value(), 200);
-        editor.findChild<QLineEdit*>("annotationTextColor")->setText("#ffffff");
-        input->setPlainText("HDR");
-        QImage base(source.size(), QImage::Format_RGBA32FPx4);
-        base.fill(Qt::transparent);
-        base.setColorSpace(QColorSpace::SRgbLinear);
-        const auto maximum = [](const QImage& image) {
-            const QImage fp = image.convertToFormat(QImage::Format_RGBA32FPx4);
-            float result = 0;
-            for (int y = 0; y < fp.height(); ++y) {
-                const float* row = reinterpret_cast<const float*>(fp.constScanLine(y));
-                for (int x = 0; x < fp.width(); ++x) result = std::max(result, row[x*4]);
-            }
-            return result;
-        };
-        const QImage sdr = editor.resultImage();
-        const float twice = maximum(editor.resultImageOn(base));
-        textGain->setValue(400);
-        QCOMPARE(editor.resultImage(), sdr);
-        const float four = maximum(editor.resultImageOn(base));
-        editor.setHdrEnabled(false);
-        QVERIFY(!editor.hdrEnabled());
-        QVERIFY(!textGain->isVisible());
-        QCOMPARE(textGain->value(), 400);
-        const float sdrBrightness = maximum(editor.resultImageOn(base));
-        QVERIFY(std::abs(four / sdrBrightness - 4.0F) < 0.03F);
-        QCOMPARE(editor.resultImage(), sdr);
-        editor.setHdrEnabled(true);
-        QCOMPARE(maximum(editor.resultImageOn(base)), four);
-        QCOMPARE(textGain->value(), 400);
-        QVERIFY(twice > 1.0F);
-        QVERIFY(std::abs(four / twice - 2.0F) < 0.02F);
-        QTest::mouseClick(&editor, Qt::LeftButton, Qt::NoModifier, QPoint(1, 1));
-        QVERIFY(!input->isVisible());
-        editor.undo();
-        QCOMPARE(editor.resultImage(), source);
-        editor.redo();
-        QCOMPARE(maximum(editor.resultImageOn(base)), four);
     }
 
     void textAutosavesAndOutsideClickFinishes() {

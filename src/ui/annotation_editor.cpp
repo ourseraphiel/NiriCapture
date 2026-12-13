@@ -1,7 +1,5 @@
 #include "ui/annotation_editor.hpp"
 #include "ui/live_text_layer.hpp"
-#include "ui/hdr_image.hpp"
-#include "ui/hdr_backdrop.hpp"
 #include "ui/color_mix.hpp"
 #include "ui/timing.hpp"
 #include <QColorSpace>
@@ -97,7 +95,6 @@ struct Annotation {
     Variant variant = Variant::Outline;
     QColor color = QColor("#ff5252");
     qreal width = 4.0;
-    qreal hdrGain = 1.0;
     QVector<QPointF> points;
     QString text;
     QFont textFont;
@@ -113,7 +110,7 @@ struct Annotation {
 
     bool sameInk(const Annotation& other) const {
         return tool == other.tool && variant == other.variant && color == other.color &&
-            width == other.width && hdrGain == other.hdrGain && points == other.points &&
+            width == other.width && points == other.points &&
             text == other.text && textFont == other.textFont && textBox == other.textBox &&
             number == other.number && documentY == other.documentY &&
             scrollAnchored == other.scrollAnchored && anchorLayout == other.anchorLayout;
@@ -430,111 +427,6 @@ void drawAnnotation(QPainter& painter, const QImage& source, const Annotation& a
 
 // Embedded in the layer-shell surface: never creates a separate modal window
 // or a nested event loop that can end up behind the capture overlay on Wayland.
-class HdrGainSlider final : public QSlider {
-public:
-    explicit HdrGainSlider(QWidget* parent) : QSlider(Qt::Vertical, parent) {
-        for (QWidget* ancestor = parent; ancestor; ancestor = ancestor->parentWidget())
-            ancestor->installEventFilter(this);
-        connect(this, &QSlider::valueChanged, this, [this] { dirty = true; update(); });
-    }
-    void setTargetColor(const QColor& color) {
-        if (target == color) return;
-        target = color; dirty = true; update();
-    }
-protected:
-    bool eventFilter(QObject*, QEvent* event) override {
-        if (event->type() == QEvent::Hide && backdrop) backdrop->setVisible(false);
-        if (event->type() == QEvent::Move || event->type() == QEvent::Resize ||
-            event->type() == QEvent::Show || event->type() == QEvent::Hide) update();
-        return false;
-    }
-    void hideEvent(QHideEvent* event) override {
-        if (backdrop) backdrop->setVisible(false);
-        QSlider::hideEvent(event);
-    }
-    void mousePressEvent(QMouseEvent* event) override {
-        if (event->button() == Qt::LeftButton) { pick(event->position()); event->accept(); }
-        else event->ignore();
-    }
-    void mouseMoveEvent(QMouseEvent* event) override {
-        if (event->buttons() & Qt::LeftButton) { pick(event->position()); event->accept(); }
-        else event->ignore();
-    }
-    void paintEvent(QPaintEvent* event) override {
-        Q_UNUSED(event);
-        const QRect track = rect();
-        if (dirty || ramp.size() != track.size()) {
-            ramp = QImage(track.size(), QImage::Format_RGBA16FPx4);
-            ramp.setColorSpace(QColorSpace::SRgbLinear);
-            const QColor opaque(target.red(), target.green(), target.blue());
-            QImage swatch(1, 1, QImage::Format_ARGB32);
-            swatch.fill(opaque);
-            const auto linear = hyprcapture::ui::sdrToHdr(swatch).convertToFormat(QImage::Format_RGBA16FPx4);
-            const auto* rgb = reinterpret_cast<const qfloat16*>(linear.constBits());
-            for (int y = 0; y < ramp.height(); ++y) {
-                const float gain = 8.0F - 7.0F*y/std::max(1, ramp.height()-1);
-                auto* row = reinterpret_cast<qfloat16*>(ramp.scanLine(y));
-                for (int x = 0; x < ramp.width(); ++x) {
-                    for (int c = 0; c < 3; ++c) row[x*4+c] = qfloat16(float(rgb[c])*gain);
-                    row[x*4+3] = qfloat16(1.0F);
-                }
-            }
-            // Keep the position marker visible above the native HDR color ramp.
-            QPainter marker(&ramp);
-            const qreal y = std::clamp((maximum()-value()) * qreal(height()-1) / (maximum()-minimum()), 3.5, height()-4.5);
-            marker.setBrush(Qt::NoBrush);
-            marker.setPen(QPen(Qt::black, 3));
-            marker.drawRect(QRectF(1.5, y-2, width()-3, 4));
-            marker.setPen(QPen(Qt::white, 1));
-            marker.drawRect(QRectF(1.5, y-2, width()-3, 4));
-            marker.end();
-            dirty = false;
-            upload = true;
-        }
-        const QRect destination(mapTo(window(), track.topLeft()), track.size());
-        if (!backdrop && window()->windowHandle() && window()->windowHandle()->isExposed())
-            backdrop = std::make_unique<hyprcapture::ui::HdrBackdrop>(window()->windowHandle(), true);
-        if (backdrop) {
-            backdrop->setReadyCallback([this](bool ready) { nativeReady = ready; update(); });
-            if (upload) { nativeReady = backdrop->setImage(ramp, destination, 203) && backdrop->ready(); upload = false; }
-            backdrop->setGeometry(destination);
-            backdrop->setVisible(isVisible());
-        }
-        setProperty("hdrPreviewAvailable", nativeReady);
-        if (!nativeReady) {
-            QPainter painter(this);
-            painter.drawImage(track, hyprcapture::ui::hdrToSdr(ramp));
-        }
-    }
-private:
-    void pick(const QPointF& point) {
-        const qreal fraction = std::clamp(point.y()/std::max(1, height()-1), 0.0, 1.0);
-        setValue(qRound(maximum()-fraction*(maximum()-minimum())));
-    }
-    QColor target = Qt::white;
-    QImage ramp;
-    bool dirty = true, upload = true, nativeReady = false;
-    std::unique_ptr<hyprcapture::ui::HdrBackdrop> backdrop;
-};
-
-HdrGainSlider* addHdrGainSlider(QHBoxLayout* row, QWidget* parent, qreal gain, const char* name) {
-    auto* slider = new HdrGainSlider(parent);
-    slider->setObjectName(name);
-    slider->setFixedSize(20, 160);
-    slider->setRange(100, 800);
-    slider->setValue(qRound(gain * 100));
-    slider->setAccessibleName(AnnotationEditor::tr("HDR brightness gain"));
-    const auto updateValue = [slider](int percent) {
-        const QString value = QString::number(percent / 100.0, 'f', 2) + QStringLiteral("×");
-        slider->setToolTip(AnnotationEditor::tr("HDR brightness gain") + QStringLiteral(": ") + value);
-        slider->setAccessibleDescription(value);
-    };
-    updateValue(slider->value());
-    QObject::connect(slider, &QSlider::valueChanged, slider, updateValue);
-    row->addWidget(slider);
-    return slider;
-}
-
 class AnnotationTextInput final : public QPlainTextEdit {
   public:
     using QPlainTextEdit::QPlainTextEdit;
@@ -726,16 +618,6 @@ QRect changedInkDamage(const Annotation& before, const Annotation& after, const 
     return annotationDamage(before,base,layout,hole) | annotationDamage(after,base,layout,hole);
 }
 
-struct PqPreviewCache {
-    std::mutex mutex;
-    qint64 hdrKey = 0, sdrKey = 0;
-    float reference = 0, peak = 0;
-    bool hdrEnabled = false;
-    QImage pq;
-    std::vector<Annotation> annotations;
-    std::optional<ScrollLayout> layout;
-};
-
 class AnnotationCanvas final : public QWidget {
   public:
     explicit AnnotationCanvas(QWidget* parent) : QWidget(parent) {
@@ -752,9 +634,7 @@ class AnnotationCanvas final : public QWidget {
     bool textLayerOn = false;
     bool externalImagePresentation = false;
     bool externalAnnotationPresentation = false;
-    bool hdrEnabled = false;
     bool previewDirty = true;
-    std::shared_ptr<PqPreviewCache> pqPreviewCache = std::make_shared<PqPreviewCache>();
     std::function<void()> previewChanged;
     qint64 lastInputUs = 0;
     void inputTiming() {
@@ -772,7 +652,6 @@ class AnnotationCanvas final : public QWidget {
     Variant variant = Variant::Outline;
     QColor color = QColor("#ff5252");
     qreal strokeWidth = 4.0;
-    qreal hdrGain = 1.0;
     std::function<void()> changed;
     std::function<void()> viewChanged;
     std::function<void(const QRect&)> captureRectChanged;
@@ -807,17 +686,6 @@ class AnnotationCanvas final : public QWidget {
     }
     QImage annotatedPreview(const QImage& preview,const ScrollLayout& layout) const {
         if(preview.isNull()) return {};
-        if (hyprcapture::ui::isHdrImage(preview)) {
-            QImage result=preview.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied);
-            QPainter composite(&result);
-            for (auto a:m_annotations) {
-                QImage layer(preview.size(),QImage::Format_ARGB32_Premultiplied); layer.fill(Qt::transparent);
-                QPainter p(&layer); p.scale(qreal(layer.width())/layout.frameSize.width(),qreal(layer.height())/layout.outputHeight());
-                a.scrollAnchored=true; drawMappedAnnotation(p,base,a,layout,false); p.end();
-                composite.drawImage(QPoint{},hyprcapture::ui::sdrToHdr(layer,203.0F * (hdrEnabled && a.tool!=Tool::Mosaic ? a.hdrGain : 1.0)));
-            }
-            return result;
-        }
         QImage result=preview.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         QPainter p(&result); p.scale(qreal(result.width())/layout.frameSize.width(),qreal(result.height())/layout.outputHeight());
         for(auto a:m_annotations) {
@@ -911,131 +779,6 @@ class AnnotationCanvas final : public QWidget {
         for (const auto& annotation : m_annotations)
             drawMappedAnnotation(painter, base, annotation,scrollLayout,false);
         return output;
-    }
-
-    std::function<QImage()> rendererOn(const QImage& hdrBase, bool preview) const {
-        // Capture COW images and annotation values; workers never access widgets.
-        return [base = base, hdrBase, annotations = m_annotations, draft = m_draft,
-                editingTextIndex = m_editingTextIndex, scrollLayout = scrollLayout,
-                hdrEnabled = hdrEnabled, preview]() -> QImage {
-            if (!hyprcapture::ui::isHdrImage(hdrBase) || hdrBase.size() != base.size()) return {};
-            QImage output = hdrBase.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied);
-            if (output.isNull()) return {};
-            QImage layer(base.size(), QImage::Format_ARGB32_Premultiplied);
-            if (layer.isNull()) return {};
-            QPainter painter(&output);
-            const auto draw = [&](const Annotation& annotation) {
-                layer.fill(Qt::transparent);
-                {
-                    QPainter layerPainter(&layer);
-                    drawMappedAnnotation(layerPainter, base, annotation, scrollLayout, false);
-                }
-                const float gain = !hdrEnabled || annotation.tool == Tool::Mosaic ? 1.0F : static_cast<float>(annotation.hdrGain);
-                painter.drawImage(QPoint(0, 0), hyprcapture::ui::sdrToHdr(layer, 203.0F * gain));
-            };
-            for (int i = 0; i < static_cast<int>(annotations.size()); ++i)
-                if (!preview || i != editingTextIndex) draw(annotations[i]);
-            if (preview && draft) draw(*draft);
-            return output;
-        };
-    }
-    QImage resultOn(const QImage& hdrBase, bool preview = false) const {
-        return rendererOn(hdrBase, preview)();
-    }
-
-    bool needsHdrComposition() const {
-        const auto special = [this](const Annotation& a) {
-            // Spotlight is an alpha-only black mask; it never samples the base
-            // and its zero RGB stays zero at every gain. Mosaic uses SDR source
-            // samples; gains need linear HDR ink. Keep both on the exact path.
-            return a.tool == Tool::Mosaic || (hdrEnabled && a.tool != Tool::Spotlight && !qFuzzyCompare(a.hdrGain, 1.0));
-        };
-        for (int i=0; i<int(m_annotations.size()); ++i)
-            if (i!=m_editingTextIndex && special(m_annotations[i])) return true;
-        return m_draft && special(*m_draft);
-    }
-
-    std::function<QImage(float*, QRegion*)> pqRendererOn(const QImage& hdrBase, float reference, bool baseOnly = false) const {
-        std::vector<Annotation> annotations;
-        if (!baseOnly) {
-            annotations = m_annotations;
-            if (m_editingTextIndex >= 0 && m_editingTextIndex < int(annotations.size()))
-                annotations.erase(annotations.begin() + m_editingTextIndex);
-            if (m_draft) annotations.push_back(*m_draft);
-        }
-        return [cache = pqPreviewCache, base = base, hdrBase, annotations = std::move(annotations),
-                layout = scrollLayout, hdrEnabled = hdrEnabled, reference](float* peak, QRegion* changed) -> QImage {
-            if (!hyprcapture::ui::isHdrImage(hdrBase) || hdrBase.size() != base.size()) return {};
-            std::lock_guard lock(cache->mutex);
-            const bool reset = cache->hdrKey != hdrBase.cacheKey() || cache->reference != reference || cache->pq.isNull();
-            if (reset) {
-                hyprcapture::ui::ScopedUiTiming timing("hdr.preview.base_convert");
-                // Match the export renderer's FP16 premultiplication rounding,
-                // including straight-alpha FP16/FP32 callers.
-                cache->pq = hyprcapture::ui::hdrToPq10(
-                    hdrBase.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied), &cache->peak, reference);
-                if (cache->pq.isNull()) return {};
-                cache->hdrKey = hdrBase.cacheKey(); cache->reference = reference;
-                cache->annotations.clear(); cache->layout = layout;
-                cache->sdrKey = base.cacheKey(); cache->hdrEnabled = hdrEnabled;
-            }
-            QRect damage;
-            if (cache->layout != layout || cache->sdrKey != base.cacheKey() || cache->hdrEnabled != hdrEnabled) {
-                // Layout, mosaic source or gain mode changed: erase old ink too.
-                damage = base.rect();
-            } else {
-                for (size_t i = 0; i < std::max(annotations.size(), cache->annotations.size()); ++i) {
-                    if (i < annotations.size() && i < cache->annotations.size() &&
-                        annotations[i].sameInk(cache->annotations[i])) continue;
-                    if (i < annotations.size() && i < cache->annotations.size()) {
-                        damage |= changedInkDamage(cache->annotations[i], annotations[i], base, layout); continue;
-                    }
-                    if (i < annotations.size()) damage |= annotationDamage(annotations[i], base, layout);
-                    if (i < cache->annotations.size()) damage |= annotationDamage(cache->annotations[i], base, layout);
-                }
-            }
-            if (!damage.isEmpty()) {
-                QImage output;
-                {
-                    hyprcapture::ui::ScopedUiTiming timing("hdr.preview.render_damage");
-                    output = hdrBase.copy(damage).convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied);
-                    if (output.isNull()) return {};
-                    QPainter painter(&output);
-                    for (const auto& annotation : annotations) {
-                        const QRect ink = annotationDamage(annotation, base, layout).intersected(damage);
-                        if (ink.isEmpty()) continue;
-                        QImage layer(ink.size(), QImage::Format_ARGB32_Premultiplied);
-                        if (layer.isNull()) return {};
-                        layer.fill(Qt::transparent);
-                        {
-                            QPainter layerPainter(&layer);
-                            layerPainter.translate(-ink.topLeft());
-                            drawMappedAnnotation(layerPainter, base, annotation, layout, false);
-                        }
-                        const float gain = !hdrEnabled || annotation.tool == Tool::Mosaic ? 1.0F : float(annotation.hdrGain);
-                        painter.drawImage(ink.topLeft() - damage.topLeft(), hyprcapture::ui::sdrToHdr(layer, 203.0F * gain));
-                    }
-                }
-                float patchPeak = 0;
-                QImage patch;
-                {
-                    hyprcapture::ui::ScopedUiTiming timing("hdr.preview.convert_damage");
-                    patch = hyprcapture::ui::hdrToPq10(output, &patchPeak, reference, damage.topLeft());
-                }
-                if (patch.isNull()) return {};
-                QPainter painter(&cache->pq);
-                painter.setCompositionMode(QPainter::CompositionMode_Source);
-                painter.drawImage(damage.topLeft(), patch);
-                // Conservative display metadata until the base is replaced;
-                // removing a bright annotation cannot understate the peak.
-                cache->peak = std::max(cache->peak, patchPeak);
-            }
-            cache->annotations = annotations; cache->layout = layout;
-            cache->sdrKey = base.cacheKey(); cache->hdrEnabled = hdrEnabled;
-            if (peak) *peak = cache->peak;
-            if (changed) *changed = reset ? QRegion(hdrBase.rect()) : QRegion(damage);
-            return cache->pq;
-        };
     }
 
     QRect displayRect() const { return imageTransform().mapRect(QRectF(base.rect())).toAlignedRect(); }
@@ -1160,8 +903,6 @@ class AnnotationCanvas final : public QWidget {
 
     void paintEvent(QPaintEvent*) override {
         hyprcapture::ui::ScopedUiTiming timing(externalAnnotationPresentation ? "editor.canvas_paint.composited" : "editor.canvas_paint.layered");
-        if (externalImagePresentation && !externalAnnotationPresentation)
-            hyprcapture::ui::HdrBackdrop::traceParentFrame(window()->windowHandle());
         if (const auto input = std::exchange(lastInputUs, 0); input && hyprcapture::ui::timingEnabled())
             hyprcapture::ui::traceTiming("editor.input_dispatch_to_paint", -1,
                 std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()-input);
@@ -1285,7 +1026,6 @@ class AnnotationCanvas final : public QWidget {
         annotation.tool = tool;
         annotation.variant = variant;
         annotation.color = color;
-        annotation.hdrGain = hdrEnabled ? hdrGain : 1.0;
         annotation.width = strokeWidth;
         annotation.points.push_back(point);
         if (tool == Tool::Text) {
@@ -1839,8 +1579,6 @@ struct AnnotationEditor::Impl {
     ToolbarFrame* toolbar = nullptr;
     ToolbarFrame* variantPanel = nullptr;
     ToolbarFrame* colorPanel = nullptr;
-    HdrGainSlider* hdrGainSlider = nullptr;
-    QPointer<HdrGainSlider> textGainSlider;
     ToolbarFrame* morePanel = nullptr;
     std::vector<StripToolButton*> toolButtons = std::vector<StripToolButton*>(11, nullptr);
     std::vector<Choice> choices;
@@ -2004,7 +1742,6 @@ struct AnnotationEditor::Impl {
         canvas->setFocus(Qt::ShortcutFocusReason);
     }
     void updateColor() {
-        if (hdrGainSlider) hdrGainSlider->setTargetColor(canvas->color);
         color->dark = dark;
         color->setProperty("annotationAccent", canvas->color);
         color->setIcon(actionIcon("color", dark, canvas->color));
@@ -2320,11 +2057,6 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
     sliders->setSpacing(0);
     sliders->addWidget(ui.hue);
     hsv->addLayout(sliders);
-    auto* hdrGain = addHdrGainSlider(sliders, ui.colorPanel, ui.canvas->hdrGain, "annotationHdrGain");
-    ui.hdrGainSlider = hdrGain;
-    hdrGain->setVisible(ui.canvas->hdrEnabled);
-    hdrGain->setTargetColor(ui.canvas->color);
-    connect(hdrGain, &QSlider::valueChanged, this, [this](int value) { m_impl->canvas->hdrGain = value / 100.0; });
     colorRows->addLayout(hsv);
     auto* swatches = new QHBoxLayout;
     swatches->setSpacing(5);
@@ -2466,13 +2198,6 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
         textSliders->setSpacing(0);
         textSliders->addWidget(textHue);
         paletteLayout->addLayout(textSliders);
-        auto* textGain = addHdrGainSlider(textSliders, textPalette, existing.hdrGain, "annotationTextHdrGain");
-        textGain->setTargetColor(existing.color);
-        m_impl->textGainSlider = textGain;
-        textGain->setVisible(m_impl->canvas->hdrEnabled);
-        connect(color, &QLineEdit::textChanged, textGain, [textGain](const QString& value) {
-            const QColor selected(value); if (selected.isValid()) textGain->setTargetColor(selected);
-        });
         textSaturation->setColor(existing.color); textHue->setColor(existing.color);
         textSaturation->colorPicked = textHue->colorPicked = [color](const QColor& selected) { color->setText(selected.name()); };
         connect(color, &QLineEdit::textChanged, textPalette, [textSaturation, textHue, paletteButton, dark](const QString& value) {
@@ -2581,17 +2306,15 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
         m_impl->textPanel = panel;
         m_impl->canvas->setEnabled(false);
         auto completeText = std::make_shared<std::function<void(std::optional<Annotation>, bool)>>(std::move(completed));
-        const auto saveText = [this, input, textColor, textGain, existing, transform, completeText](bool final) {
+        const auto saveText = [this, input, textColor, existing, transform, completeText](bool final) {
             Annotation result = existing;
             result.text = input->toPlainText(); result.color = *textColor;
-            result.hdrGain = textGain->value() / 100.0;
             result.textFont = input->font(); result.textFont.setPixelSize(std::max(1, qRound(input->font().pixelSize()/transform.m11())));
             const QRectF box(input->viewport()->mapTo(this, QPoint()), input->viewport()->size());
             const QRectF native = transform.inverted().mapRect(box);
             result.points = {native.topLeft()}; result.textBox = native.size();
             (*completeText)(result, final);
         };
-        connect(textGain, &QSlider::valueChanged, panel, [saveText] { saveText(false); });
         connect(input, &QPlainTextEdit::textChanged, panel, [saveText] { saveText(false); });
         connect(color, &QLineEdit::textChanged, panel, [saveText] { saveText(false); });
         connect(size, &QSpinBox::valueChanged, panel, [saveText] { saveText(false); });
@@ -2730,7 +2453,6 @@ void AnnotationEditor::setImage(const QImage& image, bool preserveAnnotations) {
     m_impl->positionToolbar();
 }
 QImage AnnotationEditor::resultImage() const { return m_impl->canvas->result(); }
-QImage AnnotationEditor::resultImageOn(const QImage& hdrBase) const { return m_impl->canvas->resultOn(hdrBase); }
 void AnnotationEditor::setRegionResizeBounds(const QRect& bounds) { m_impl->canvas->resizeBounds = bounds; m_impl->canvas->update(); }
 void AnnotationEditor::replaceCaptureImage(const QImage& image, const QRect& displayRect) {
     m_impl->canvas->replaceCapture(image, displayRect);
@@ -2785,33 +2507,11 @@ void AnnotationEditor::setExternalImagePresentation(bool enabled, bool includesA
     canvas->externalAnnotationPresentation = annotations;
     canvas->QWidget::update();
 }
-QImage AnnotationEditor::previewImageOn(const QImage& hdrBase) const { return m_impl->canvas->resultOn(hdrBase, true); }
-std::function<QImage()> AnnotationEditor::previewRendererOn(const QImage& hdrBase) const { return m_impl->canvas->rendererOn(hdrBase, true); }
-std::function<QImage(float*)> AnnotationEditor::pqPreviewRendererOn(const QImage& hdrBase, float referenceNits) const {
-    return [render=m_impl->canvas->pqRendererOn(hdrBase, referenceNits)](float* peak) { return render(peak,nullptr); };
-}
-std::function<HdrAnnotationPreview()> AnnotationEditor::pqPreviewFrameRendererOn(const QImage& hdrBase, float referenceNits, bool baseOnly) const {
-    return [render=m_impl->canvas->pqRendererOn(hdrBase, referenceNits, baseOnly)] {
-        HdrAnnotationPreview frame; frame.pixels=render(&frame.peakNits,&frame.damage); return frame;
-    };
-}
-bool AnnotationEditor::needsHdrAnnotationComposition() const { return m_impl->canvas->needsHdrComposition(); }
 void AnnotationEditor::setSaveActionVisible(bool visible) {
     if (m_impl->save->isHidden() != visible) return;
     m_impl->save->setVisible(visible);
     m_impl->positionToolbar();
 }
-void AnnotationEditor::setHdrEnabled(bool enabled) {
-    if (m_impl->canvas->hdrEnabled == enabled) return;
-    m_impl->canvas->hdrEnabled = enabled;
-    m_impl->hdrGainSlider->setVisible(enabled);
-    if (m_impl->textGainSlider) m_impl->textGainSlider->setVisible(enabled);
-    m_impl->positionPopups();
-    if (!enabled) setExternalImagePresentation(false);
-    m_impl->canvas->update();
-}
-bool AnnotationEditor::hdrEnabled() const { return m_impl->canvas->hdrEnabled; }
-
 bool AnnotationEditor::externalImagePresentation() const { return m_impl->canvas->externalImagePresentation; }
 bool AnnotationEditor::externalAnnotationPresentation() const { return m_impl->canvas->externalAnnotationPresentation; }
 void AnnotationEditor::setAnnotationPresentation(bool ready,qreal opacity,qreal offset) { m_impl->canvas->presentation(ready,opacity,offset); }

@@ -12,8 +12,7 @@ Owner: maintainer unless a row says otherwise. Status values: planned, in progre
 
 ## Not planned for the niri port
 
-Everything that only works on Hyprland is being stripped from this fork; `pre-strip` and git history remain the backup. The Hyprland plugin (`src/plugin/`, except the `window_stream` frame decoder still used by scroll capture), the `hyprcapture-shot` CLI and result channel, the Hyprland notification backend, the session-lock channel, hymission input suppression, all remaining `hyprctl` call sites, and video/animation recording (UI, request handling, audio helper, AEC, transcode) have been removed. Still being removed in follow-up stages:
+Everything that only works on Hyprland is being stripped from this fork; `pre-strip` and git history remain the backup. The Hyprland plugin (`src/plugin/`, except the `window_stream` frame decoder still used by scroll capture), the `hyprcapture-shot` CLI and result channel, the Hyprland notification backend, the session-lock channel, hymission input suppression, all remaining `hyprctl` call sites, video/animation recording (UI, request handling, audio helper, AEC, transcode), and HDR output (backdrop libraries, HEIC/gain-map encoding, SDR/HDR toggle; output is PNG only) have been removed. Still being removed in follow-up stages:
 
 - Window capture
-- HDR output
 - Scrolling screenshots

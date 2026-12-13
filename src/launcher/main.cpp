@@ -1179,7 +1179,6 @@ int main(int argc, char** argv) {
     session.defaults.inPlaceEditToolbar = options.editor;
     session.defaults.rememberSettings = false;
     session.defaults.includeCursor = false;
-    session.defaults.showHdrControl = false;
 
     hyprcapture::MonitorInfo monitor;
     monitor.name = niri.name;
@@ -1187,9 +1186,6 @@ int main(int argc, char** argv) {
     monitor.scale = niri.scale;
     monitor.transform = niri.transform;
     monitor.focused = true;
-    monitor.hdrCapable = false;
-    monitor.hdrActive = false;
-    monitor.artifactFormat = "rgba8";
     monitor.artifactPath = artifactPath;
     monitor.artifactWidth = static_cast<int>(artifactWidth);
     monitor.artifactHeight = static_cast<int>(artifactHeight);

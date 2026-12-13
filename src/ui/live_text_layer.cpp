@@ -3,7 +3,6 @@
 #include "shared/ocr_engine.hpp"
 #include "shared/ocr_refine.hpp"
 #include "ui/clipboard_utils.hpp"
-#include "ui/hdr_image.hpp"
 #include "ui/i18n.hpp"
 #include "ui/screenshot_notification.hpp"
 #include <QApplication>
@@ -158,7 +157,7 @@ void LiveTextLayer::startJob() {
         const QString path = runtimeFile("ocr", ".png");
         const auto cleanup = qScopeGuard([&] { if (!path.isEmpty()) QFile::remove(path); });
         if (stop.stop_requested()) return;
-        const QImage sdr = isHdrImage(base) ? hdrToSdr(base) : base;
+        const QImage sdr = base;
         if (path.isEmpty() || !savePrivatePng(sdr, path)) response.error = "Could not write OCR image";
         else {
             response = runOcrEngine(QFile::encodeName(path).toStdString(), config, stop);

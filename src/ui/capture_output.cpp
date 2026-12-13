@@ -1,5 +1,4 @@
 #include "ui/capture_output.hpp"
-#include "ui/hdr_image.hpp"
 #include "ui/timing.hpp"
 #include <QColorSpace>
 #include <QDateTime>
@@ -42,27 +41,18 @@ static QString uniqueOutputPath(const QDir& dir, const QString& rawFilename) {
     for (int i = 0; i < 1000; ++i) {
         const QString filename = i == 0 ? QStringLiteral("%1.%2").arg(base, suffix) : QStringLiteral("%1-%2.%3").arg(base).arg(i).arg(suffix);
         const QString path = dir.filePath(filename);
-        if (!QFileInfo::exists(path) && (suffix != "heic" || !QFileInfo::exists(dir.filePath(base + (i == 0 ? QString{} : QStringLiteral("-%1").arg(i)) + ".png"))))
+        if (!QFileInfo::exists(path))
             return path;
     }
 
     return dir.filePath(QStringLiteral("%1-%2.%3").arg(base).arg(QDateTime::currentMSecsSinceEpoch()).arg(suffix));
 }
 
-QString sdrCaptureOutputPath(const hyprcapture::CaptureDefaults& defaults, const QString& outputPath) {
-    if (defaults.save && defaults.hdrSaveSdr)
-        return QFileInfo(outputPath).absolutePath() + "/" + QFileInfo(outputPath).completeBaseName() + ".png";
-    const QString runtime = hyprcapture::ui::runtimeFile("sdr-drag", ".png");
-    if (runtime.isEmpty()) return {};
-    return QFileInfo(runtime).dir().filePath("sdr-drag-" + QString::number(qHash(outputPath)) + ".png");
-}
-
 CaptureOutputResult writeCaptureOutput(const QImage& image,
-                                        const QImage& hdrImage,
-                                        const hyprcapture::CaptureDefaults& defaults,
-                                        const hyprcapture::ui::ClipboardSnapshotData& clipboardSnapshot,
-                                        const QString& outputPath,
-                                        const QString& restoreClipboardPath) {
+                                       const hyprcapture::CaptureDefaults& defaults,
+                                       const hyprcapture::ui::ClipboardSnapshotData& clipboardSnapshot,
+                                       const QString& outputPath,
+                                       const QString& restoreClipboardPath) {
     CaptureOutputResult result;
     result.showThumbnail = defaults.showThumbnail;
 
@@ -74,23 +64,10 @@ CaptureOutputResult writeCaptureOutput(const QImage& image,
         traceTiming(QStringLiteral("clipboard_snapshot_save"), timer.elapsed());
     }
 
-    const bool hdr = defaults.screenshotFormat == "heic";
-    const bool needSdrFile = hdr && ((defaults.save && defaults.hdrSaveSdr) ||
-                                   (defaults.showThumbnail && defaults.hdrDragFormat == "sdr"));
-    if (needSdrFile) {
-        result.sdrPath = sdrCaptureOutputPath(defaults, outputPath);
-        if (!savePng(image, result.sdrPath)) {
-            result.saveError = QStringLiteral("Could not save the SDR screenshot copy.");
-            return result;
-        }
-    }
-
     if (!outputPath.isEmpty()) {
-        const bool saved = hdr ? hyprcapture::ui::saveHdrHeic(hdrImage, outputPath, &result.saveError, image)
-                               : savePng(image, outputPath);
-        if (saved) result.savedPath = outputPath;
-        else {
-            if (!result.sdrPath.isEmpty()) QFile::remove(result.sdrPath);
+        if (savePng(image, outputPath)) {
+            result.savedPath = outputPath;
+        } else {
             if (result.saveError.isEmpty())
                 result.saveError = QStringLiteral("Could not save the image. Check the output directory and try again.");
             return result;
@@ -99,15 +76,7 @@ CaptureOutputResult writeCaptureOutput(const QImage& image,
 
     result.clipboardRequested = defaults.clipboard;
     if (defaults.clipboard) {
-        if (hdr && defaults.hdrClipboardFormat == "heic") {
-            result.clipboardPath = result.savedPath;
-            if (result.clipboardPath.isEmpty()) {
-                const auto path = hyprcapture::ui::runtimeFile("clipboard-hdr", ".heic");
-                if (!hyprcapture::ui::saveHdrHeic(hdrImage, path, &result.saveError, image)) return result;
-                result.clipboardPath = path;
-                result.temporaryClipboardFile = true;
-            }
-        } else if (!hdr && !result.savedPath.isEmpty()) {
+        if (!result.savedPath.isEmpty()) {
             result.clipboardPath = result.savedPath;
         } else {
             const auto path = hyprcapture::ui::runtimeFile("clipboard-copy", ".png");
@@ -129,8 +98,8 @@ QString plannedCaptureOutputPath(const hyprcapture::CaptureDefaults& defaults, c
     QDir       dir(QString::fromStdString(dirPath.string()));
     if (!dir.exists())
         dir.mkpath(".");
-    const QString filename = QString::fromStdString(hyprcapture::makeTimestampedFilename(defaults.filenameTemplate, windowClass.toStdString(), windowTitle.toStdString()));
-    return uniqueOutputPath(dir, QFileInfo(filename).completeBaseName() + (defaults.screenshotFormat == "heic" ? ".heic" : ".png"));
+    const auto filename = QString::fromStdString(hyprcapture::makeTimestampedFilename(defaults.filenameTemplate, windowClass.toStdString(), windowTitle.toStdString()));
+    return uniqueOutputPath(dir, QFileInfo(filename).completeBaseName() + QStringLiteral(".png"));
 }
 
 bool CaptureSave::save() {
@@ -141,7 +110,7 @@ bool CaptureSave::save() {
     outputDefaults.clipboard = false;
     outputDefaults.showThumbnail = defaults.showThumbnail;
     const auto path = plannedCaptureOutputPath(outputDefaults, QString::fromStdString(metadata.windowClass), QString::fromStdString(metadata.windowTitle));
-    const auto result = writeCaptureOutput(image, hdrImage, outputDefaults, {}, path, {});
+    const auto result = writeCaptureOutput(image, outputDefaults, {}, path, {});
     error = result.saveError;
     if (result.savedPath.isEmpty() || !error.isEmpty()) {
         if (error.isEmpty()) error = QStringLiteral("Could not save the image. Check the output directory and try again.");

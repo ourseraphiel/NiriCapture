@@ -199,7 +199,7 @@ void ScrollCaptureController::updateTarget(const QRect &capture) {
 void ScrollCaptureController::start() {
   if (!m_screen || m_done || m_exchange)
     return;
-  traceTiming(QStringLiteral("scroll.start hdr=%1").arg(m_captureHdr));
+  traceTiming(QStringLiteral("scroll.start"));
   ScopedUiTiming startTiming("scroll.start_setup");
   m_id = QString::fromStdString(makeSessionId());
   m_exchange =
@@ -243,7 +243,7 @@ void ScrollCaptureController::start() {
       {"socketPath", QString::fromLocal8Bit(socketPath)},
       {"controlPath", controlPath},
       {"windowAddress", m_windowAddress},
-      {"hdr", m_captureHdr},
+      {"hdr", false},
       {"motionMetadata", true},
       {"rect", QJsonArray{m_capture.x(), m_capture.y(), m_capture.width(),
                           m_capture.height()}}};
@@ -307,7 +307,7 @@ void ScrollCaptureController::readFrames() {
           descriptors.push_back(fds[i]);
       }
     const auto metadata = decodeWindowStreamFrameHeader(header, bytes);
-    QImage frame, hdr;
+    QImage frame;
     traceTiming(QStringLiteral("scroll.receive_begin seq=%1").arg(metadata ? metadata->sequence : 0));
     ScopedUiTiming receiveTiming(QStringLiteral("scroll.receive seq=%1").arg(metadata ? metadata->sequence : 0));
     if (metadata && descriptors.size() == 1 &&
@@ -321,11 +321,7 @@ void ScrollCaptureController::readFrames() {
       if (seals >= 0 && (seals & required) == required &&
           file.open(descriptors[0], QIODevice::ReadOnly,
                     QFileDevice::DontCloseHandle)) {
-        if (metadata->format == WINDOW_STREAM_FORMAT_SCROLL_SDR_HDR) {
-          auto planes = mapScrollSdrHdr(file, metadata->pixelWidth, metadata->pixelHeight);
-          frame = std::move(planes.first); hdr = std::move(planes.second);
-          hdr.setColorSpace(QColorSpace::SRgbLinear);
-        } else {
+        if (metadata->format != WINDOW_STREAM_FORMAT_SCROLL_SDR_HDR) {
           frame = mapRawRgba(file, metadata->pixelWidth, metadata->pixelHeight);
         }
       }
@@ -356,10 +352,10 @@ void ScrollCaptureController::readFrames() {
     {
       std::lock_guard lock(m_mutex);
       Frame incoming{frame, geometry, metadata->sequence,
-                     metadata->captureMonotonicNs, m_background, hdr, metadata->scrollMotion};
+                     metadata->captureMonotonicNs, m_background, metadata->scrollMotion};
       // Keep intermediate motion while stitching runs independently. Preserve
       // the oldest pending anchors and refresh only the tail under pressure;
-      // memory remains bounded even for native HDR window frames.
+      // memory remains bounded for native window frames.
       if (m_frames.size() == 4) {
         ++m_dropped;
         m_frames.back() = std::move(incoming);
@@ -490,7 +486,6 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
   cv::setNumThreads(1);
   cv::ocl::setUseOpenCL(false);
   ScrollStitcher::Limits limits;
-  if (m_captureHdr) limits.maxPixels = 32LL * 1024 * 1024;
   limits.maxFrames = 10000; // Cover all30Hz frames within the five-minute session; pixel limits still apply.
   ScrollStitcher stitcher(limits);
   bool aligned = false;
@@ -524,7 +519,7 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
       ScrollStitcher::Result result;
       {
         ScopedUiTiming appendTiming(QStringLiteral("scroll.append seq=%1").arg(frame->sequence));
-        result = stitcher.append(frame->image, original, frame->hdr, frame->scrollMotion ? &*frame->scrollMotion : nullptr, frame->timeNs);
+        result = stitcher.append(frame->image, original);
       }
       traceTiming(QStringLiteral("scroll.tracking seq=%1 status=%2 offset=%3 confidence=%4 reason=%5 viewport=%6 top_mask=%7 bottom_mask=%8 content_width=%9 skipped=%10")
                       .arg(frame->sequence).arg(QLatin1String(ScrollStitcher::statusName(result.status))).arg(result.displacement)
@@ -553,19 +548,18 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
                 result.status == ScrollStitcher::Status::Appended ||
                 result.status == ScrollStitcher::Status::Relocated ||
                 result.status == ScrollStitcher::Status::Unchanged;
-      QImage preview, hdrPreview;
+      QImage preview;
       {
         ScopedUiTiming previewTiming(QStringLiteral("scroll.previews seq=%1").arg(frame->sequence));
         preview = stitcher.preview({thumbnail::kThumbnailMaxWidth * 4, thumbnail::kThumbnailMaxHeight * 4});
-        hdrPreview = stitcher.preview({thumbnail::kThumbnailMaxWidth * 4, thumbnail::kThumbnailMaxHeight * 4}, true);
       }
       traceTiming(QStringLiteral("scroll.present_queued seq=%1").arg(frame->sequence));
       const auto layout = stitcher.layout();
       const int captures = stitcher.frameCount();
       QMetaObject::invokeMethod(
           this,
-          [this, f = *frame, preview, hdrPreview, layout, result, captures, stable] {
-            present(f.image, f.geometry, preview, hdrPreview, layout, result, captures,
+          [this, f = *frame, preview, layout, result, captures, stable] {
+            present(f.image, f.geometry, preview, layout, result, captures,
                     stable, f.sequence, f.timeNs);
           },
           Qt::QueuedConnection);
@@ -573,12 +567,10 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
     if (final) {
       auto image = stitcher.image();
       const auto original = m_windowAddress.isEmpty() ? QImage{} : stitcher.originalImage();
-      const auto hdrPreview = stitcher.preview({thumbnail::kThumbnailMaxWidth * 4, thumbnail::kThumbnailMaxHeight * 4}, true);
       const auto layout = stitcher.layout();
-      const auto hdr = stitcher.hdrImage();
       QMetaObject::invokeMethod(
           this,
-          [this, image, original, hdr, layout, aligned] {
+          [this, image, original, layout, aligned] {
             if (m_done)
               return;
             if (image.isNull()) {
@@ -590,7 +582,6 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
                              "confirmed content"));
             m_layout = layout;
             m_originalResult = original;
-            m_hdrResult = hdr;
             stop();
             m_done = true;
             emit completed(image);
@@ -601,7 +592,7 @@ void ScrollCaptureController::work(std::stop_token stopToken) {
   }
 }
 void ScrollCaptureController::present(QImage frame, QRect geometry,
-                                      QImage preview, QImage hdrPreview, ScrollLayout layout,
+                                      QImage preview, ScrollLayout layout,
                                       ScrollStitcher::Result result,
                                       int captures, bool stable,
                                       quint64 sequence, quint64 timeNs) {
@@ -654,18 +645,6 @@ void ScrollCaptureController::present(QImage frame, QRect geometry,
     m_preview->setPixmap(pixmap);
     m_preview->setFixedSize(pixmap.deviceIndependentSize().toSize());
     relayoutPreview();
-    if (m_hdrPreviewEnabled && !hdrPreview.isNull()) {
-      ScopedUiTiming hdrThumbnailTiming(QStringLiteral("scroll.hdr_thumbnail_convert_upload seq=%1").arg(sequence));
-      if (m_editor) hdrPreview = m_editor->annotatedPreview(hdrPreview, layout);
-      QPainter mark(&hdrPreview);
-      mark.setPen(QPen(QColor::fromRgbF(0.19, 0.42, 0.8), 2));
-      mark.drawRect(QRectF(layout.viewportInImage().x()*sx, layout.viewportInImage().y()*sy, layout.content.width()*sx, layout.content.height()*sy));
-      mark.end();
-      QWidget* top = window(); top->winId();
-      if (!m_hdrPreviewBackdrop) m_hdrPreviewBackdrop = std::make_unique<HdrBackdrop>(top->windowHandle(), true);
-      m_hdrPreviewBackdrop->setReadyCallback([this](bool ready) { if (ready) m_preview->clear(); });
-      if (m_hdrPreviewBackdrop->setImage(hdrPreview, QRect(m_preview->mapTo(top, QPoint{}), m_preview->size()), 203) && m_hdrPreviewBackdrop->ready()) m_preview->clear();
-    }
     emit progress(QSize(layout.frameSize.width(), layout.outputHeight()),
                   captures);
     setStatus(tr("%1 × %2 · Scroll either way")
@@ -704,7 +683,6 @@ void ScrollCaptureController::relayoutPreview() {
   if (!m_screen) return;
   const QRect card = scrollControlsPlacement(m_capture, {m_screen->geometry()}, size());
   move(parentWidget() ? parentWidget()->mapFromGlobal(card.topLeft()) : card.topLeft());
-  if (m_hdrPreviewBackdrop) m_hdrPreviewBackdrop->setGeometry(QRect(m_preview->mapTo(window(), QPoint{}), m_preview->size()));
   if (m_active) exclude(m_exclusions);
 }
 QRect ScrollCaptureController::previewGeometry() const {
@@ -730,7 +708,6 @@ void ScrollCaptureController::stop() {
   if (m_stopping)
     return;
   m_stopping = true;
-  m_hdrPreviewBackdrop.reset();
   command({{"command", "stop"}});
   m_watchdog.stop();
   m_idle.stop();
