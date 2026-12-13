@@ -1174,7 +1174,6 @@ int main(int argc, char** argv) {
     session.defaults = std::move(configDefaults);
     session.id = hyprcapture::makeSessionId();
     session.regionCaptureAvailable = true;
-    session.scrollSessionVersion = 0;
     session.defaults.mode = mode;
     session.defaults.inPlaceEditToolbar = options.editor;
     session.defaults.rememberSettings = false;

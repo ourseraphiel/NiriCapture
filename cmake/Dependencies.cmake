@@ -47,14 +47,6 @@ find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
   hyprcapture_missing_dependency("nlohmann_json" "nlohmann-json")
 endif()
-option(HYPRCAPTURE_USE_SYSTEM_OPENCV "Link against a packager-provided OpenCV" OFF)
-if(HYPRCAPTURE_USE_SYSTEM_OPENCV)
-  find_package(OpenCV QUIET COMPONENTS core imgproc)
-  if(NOT OpenCV_FOUND)
-    hyprcapture_missing_dependency("OpenCV core/imgproc (OpenCVConfig.cmake or opencv-config.cmake)" "opencv")
-  endif()
-endif()
-
 if(_hyprcapture_missing)
   list(REMOVE_DUPLICATES _hyprcapture_arch_packages)
   list(JOIN _hyprcapture_arch_packages " " _hyprcapture_arch_command)
@@ -62,7 +54,6 @@ if(_hyprcapture_missing)
     "HyprCapture: missing required build dependencies:${_hyprcapture_missing}\n\n"
     "Arch Linux:\n  sudo pacman -Syu --needed ${_hyprcapture_arch_command}\n\n"
     "Other distributions: install the matching development packages.\n"
-    "For a custom prefix, set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH;\n"
-    "OpenCV_DIR must point to the directory containing OpenCVConfig.cmake.\n"
+    "For a custom prefix, set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH.\n"
     "See README.md: Dependencies.")
 endif()

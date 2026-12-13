@@ -20,7 +20,7 @@ macro(pkg_check_modules prefix)
   endif()
 endmacro()
 """)
-    for package in ("LayerShellQt", "nlohmann_json", "OpenCV"):
+    for package in ("LayerShellQt", "nlohmann_json"):
         (modules / f"Find{package}.cmake").write_text(f"set({package}_FOUND TRUE)\n")
     (modules / "FindQt6.cmake").write_text("""
 set(Qt6_FOUND TRUE)
@@ -41,13 +41,9 @@ if(NOT TARGET PkgConfig::GIO)
   message(FATAL_ERROR "Dependency results were lost outside the checker")
 endif()
 """)
-    use_system_opencv = "-DHYPRCAPTURE_USE_SYSTEM_OPENCV=ON"
     cases = [
-        (["-DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=TRUE"], []),  # The default builds its own OpenCV.
-        ([use_system_opencv], []),
-        ([use_system_opencv, "-DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=TRUE"], ["OpenCV core/imgproc", "--needed opencv"]),
-        ([use_system_opencv, "-DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=TRUE",
-          "-DCMAKE_DISABLE_FIND_PACKAGE_LayerShellQt=TRUE"], ["LayerShellQt", "OpenCV core/imgproc", "--needed layer-shell-qt opencv"]),
+        ([], []),
+        (["-DCMAKE_DISABLE_FIND_PACKAGE_LayerShellQt=TRUE"], ["LayerShellQt", "--needed layer-shell-qt"]),
         (["-DFIXTURE_MISSING_PKG=GIO"], ["gio-2.0;gio-unix-2.0 (pkg-config)", "--needed glib2"]),
         (["-DFIXTURE_MISSING_QT=Svg"], ["Qt6Svg", "--needed qt6-svg"]),
         (["-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE"], ["pkg-config (required", "--needed pkgconf"]),
@@ -66,4 +62,4 @@ endif()
                 assert value in output, output
         else:
             assert result.returncode == 0, output
-print("PASS: dependency success, OpenCV, multiple missing packages, GIO, Qt Svg, and pkg-config")
+print("PASS: dependency success, LayerShellQt, multiple missing packages, GIO, Qt Svg, and pkg-config")

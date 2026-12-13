@@ -4,7 +4,6 @@
 
 #include "shared/config.hpp"
 #include "ui/overlay_paint.hpp"
-#include "ui/scroll_stitcher.hpp"
 
 #include <QImage>
 #include <QMainWindow>
@@ -40,7 +39,6 @@ class AnnotationEditor;
 
 namespace hyprcapture::ui {
 struct ClipboardSnapshotData;
-class ScrollCaptureController;
 }
 
 class CaptureOverlay final : public QMainWindow {
@@ -63,7 +61,6 @@ class CaptureOverlay final : public QMainWindow {
     void activationRequested();
     void finishingStarted();
     void editingChanged(bool editing);
-    void scrollingChanged(bool scrolling);
 
   protected:
     bool event(QEvent* event) override;
@@ -140,10 +137,7 @@ class CaptureOverlay final : public QMainWindow {
     QRect regionSelectionForDrag(const QPoint& point) const;
     void finishCapture();
     void beginInPlaceEdit(const QImage& capturedImage = {});
-    void beginScrollCapture();
     void refreshInPlaceImage();
-    QImage scrollWindowBackground(const QImage& frame, const QRect& geometry);
-    QImage renderScrollResultImage();
     void leaveInPlaceEdit();
     void exportInPlaceImage();
     void pinInPlaceImage();
@@ -224,16 +218,9 @@ class CaptureOverlay final : public QMainWindow {
     hyprcapture::CaptureDefaults m_defaults;
     hyprcapture::CaptureMode     m_mode;
     bool                      m_quick = false;
-    bool                      m_scrolling = false;
-    bool                      m_scrollResult = false;
-    QImage                    m_scrollOriginal, m_scrollFirstFrame, m_scrollSdrImage;
-    QRect                     m_scrollGeometry;
-    hyprcapture::ui::ScrollLayout m_scrollLayout;
     QString                   m_recordError;
     bool                      m_sessionDecoded = false;
     bool                      m_regionCaptureAvailable = false;
-    int                       m_scrollSessionVersion = 0;
-    hyprcapture::ui::ScrollCaptureController* m_scrollController = nullptr;
     bool                      m_confirmBeforeCapture = false;
     bool                      m_pendingConfirm = false;
     ConfirmDragMode           m_confirmDragMode = ConfirmDragMode::None;

@@ -100,9 +100,6 @@ struct Annotation {
     QFont textFont;
     QSizeF textBox;
     int number = 1;
-    int documentY = 0;
-    bool scrollAnchored = false;
-    std::optional<hyprcapture::ui::ScrollLayout> anchorLayout;
     mutable QImage mosaicCache;
     mutable QRect mosaicBounds;
     mutable int mosaicBlock = 0;
@@ -112,8 +109,7 @@ struct Annotation {
         return tool == other.tool && variant == other.variant && color == other.color &&
             width == other.width && points == other.points &&
             text == other.text && textFont == other.textFont && textBox == other.textBox &&
-            number == other.number && documentY == other.documentY &&
-            scrollAnchored == other.scrollAnchored && anchorLayout == other.anchorLayout;
+            number == other.number;
     }
 };
 
@@ -137,70 +133,6 @@ struct AnnotationSnapshot {
     bool fitToViewport=false;
 };
 namespace {
-using hyprcapture::ui::ScrollLayout;
-// Map pieces, not object coordinates. Cross-chrome objects retain one identity
-// and one undo action, including when the document grows above the first frame.
-struct AnnotationPiece { QRectF clip; int dy; };
-std::vector<AnnotationPiece> annotationPieces(const Annotation& a,const ScrollLayout& l,bool live) {
-    const QRect c=l.content, initial=l.initialContent.isEmpty()?c:l.initialContent;
-    const int w=l.frameSize.width(),h=l.frameSize.height();
-    const int growth=l.maximumY-l.minimumY;
-    std::vector<AnnotationPiece> result{{QRectF(0,0,w,c.y()),0},
-        {QRectF(0,c.bottom()+1,w,h-c.bottom()-1),live?0:growth}};
-    const auto applies=[&](const ScrollLayout::Panel& panel) {
-        if(panel.active || a.documentY<=panel.maximumY) return true;
-        if(a.anchorLayout) for(const auto& old:a.anchorLayout->panels)
-            if(old.active && old.rect==panel.rect && old.documentY==panel.documentY) return true;
-        return false;
-    };
-    std::vector<QRect> body{c};
-    for(const auto& panel:l.panels) if(applies(panel)) {
-        std::vector<QRect> next;
-        for(const auto& rect:body) {
-            if(!rect.intersects(panel.rect)) {next.push_back(rect);continue;}
-            if(rect.left()<panel.rect.left()) next.push_back(QRect(rect.left(),rect.top(),panel.rect.left()-rect.left(),rect.height()));
-            if(rect.right()>panel.rect.right()) next.push_back(QRect(panel.rect.right()+1,rect.top(),rect.right()-panel.rect.right(),rect.height()));
-        }
-        body=std::move(next);
-    }
-    for(auto rect:body) {
-        if(a.anchorLayout) rect.setTop(rect.top()+a.anchorLayout->topOcclusion);
-        result.push_back({QRectF(rect),a.documentY-(live?l.viewportY:l.minimumY)});
-    }
-    const auto fixedSide=[&](int x,int width,int seam) {
-        if(live || seam<0) { result.push_back({QRectF(x,c.y(),width,c.height()),0}); return; }
-        result.push_back({QRectF(x,c.y(),width,seam-c.y()),0});
-        result.push_back({QRectF(x,seam,width,c.bottom()+1-seam),growth});
-    };
-    fixedSide(0,initial.x(),l.leftSeam);
-    fixedSide(initial.right()+1,w-initial.right()-1,l.rightSeam);
-    for(const auto& panel:l.panels) {
-        if(!applies(panel)) continue;
-        int anchor=a.documentY;
-        if(a.anchorLayout) for(const auto& old:a.anchorLayout->panels)
-            if(old.active && old.rect==panel.rect && old.documentY==panel.documentY)
-                anchor=old.documentY;
-        // Annotation coordinates remain in their creation viewport. Split at
-        // the same document/panel boundaries as the compositor's prefix and
-        // expand(), including annotations drawn before the column pinned.
-        const int first=panel.documentY+panel.sourceTop;
-        const int seam=panel.seam<0?panel.sourceHeight:panel.seam;
-        const int end=first+panel.sourceHeight;
-        const int extra=panel.maximumY-panel.documentY;
-        const int base=anchor-(live?(panel.active?panel.documentY:l.viewportY):l.minimumY);
-        const auto piece=[&](int from,int to,int shift) {
-            const int visibleTop=c.y()+(a.anchorLayout?a.anchorLayout->topOcclusion:0);
-            const int top=std::max(visibleTop,c.y()+from-anchor);
-            const int bottom=std::min(c.bottom()+1,c.y()+to-anchor);
-            if(top<bottom) result.push_back({QRectF(panel.rect.x(),top,panel.rect.width(),bottom-top),base+shift});
-        };
-        piece(l.minimumY,first,0);
-        piece(first,first+seam,0);
-        piece(first+seam,end,live?0:extra);
-    }
-    return result;
-}
-
 QRectF pointBounds(const Annotation& annotation) {
     if (annotation.points.isEmpty())
         return {};
@@ -576,19 +508,8 @@ class TextBoxFrame final : public QFrame {
     QPointF m_pointer;
 };
 
-void drawMappedAnnotation(QPainter& p,const QImage& base,const Annotation& a,const std::optional<ScrollLayout>& layout,bool live) {
-    if(!layout || !a.scrollAnchored) { drawAnnotation(p,base,a); return; }
-    for(const auto& piece:annotationPieces(a,*layout,live)) {
-        if(piece.clip.isEmpty()) continue;
-        Annotation mapped=a;
-        for(auto& point:mapped.points) point.ry()+=piece.dy;
-        p.save(); p.setClipRect(piece.clip.translated(0,piece.dy),Qt::IntersectClip);
-        drawAnnotation(p,base,mapped); p.restore();
-    }
-}
-
 QRect annotationDamage(const Annotation& annotation, const QImage& base,
-                       const std::optional<ScrollLayout>& layout, bool spotlightHole = false) {
+                       bool spotlightHole = false) {
     if (annotation.points.isEmpty()) return {};
     if (annotation.tool == Tool::Spotlight && !spotlightHole) return base.rect();
     QRectF bounds = annotationPath(annotation).boundingRect();
@@ -603,19 +524,14 @@ QRect annotationDamage(const Annotation& annotation, const QImage& base,
     // Include round caps, wide highlighters, arrow heads, glyph overhang and AA.
     const qreal margin = annotation.width * 4 + 16;
     bounds.adjust(-margin, -margin, margin, margin);
-    if (!layout || !annotation.scrollAnchored) return bounds.toAlignedRect().intersected(base.rect());
-    QRect damage;
-    for (const auto& piece : annotationPieces(annotation, *layout, false))
-        damage |= bounds.intersected(piece.clip).translated(0, piece.dy).toAlignedRect();
-    return damage.intersected(base.rect());
+    return bounds.toAlignedRect().intersected(base.rect());
 }
-QRect changedInkDamage(const Annotation& before, const Annotation& after, const QImage& base,
-                       const std::optional<ScrollLayout>& layout) {
+QRect changedInkDamage(const Annotation& before, const Annotation& after, const QImage& base) {
     auto sameStyle=before; sameStyle.points=after.points;
     const bool hole=before.tool==Tool::Spotlight && after.tool==Tool::Spotlight && sameStyle.sameInk(after);
     // A moving Spotlight only changes its old/new holes, not the black mask
     // outside them. Creation/removal/style/layout changes still invalidate all.
-    return annotationDamage(before,base,layout,hole) | annotationDamage(after,base,layout,hole);
+    return annotationDamage(before,base,hole) | annotationDamage(after,base,hole);
 }
 
 class AnnotationCanvas final : public QWidget {
@@ -645,7 +561,7 @@ class AnnotationCanvas final : public QWidget {
     void updateInk(const Annotation& before, const Annotation& after) {
         previewDirty = true;
         if (!externalImagePresentation || externalAnnotationPresentation) { QWidget::update(); return; }
-        const QRect damage = changedInkDamage(before, after, base, scrollLayout);
+        const QRect damage = changedInkDamage(before, after, base);
         QWidget::update(imageTransform().mapRect(QRectF(damage)).toAlignedRect().adjusted(-8,-8,8,8));
     }
     Tool tool = Tool::Rectangle;
@@ -657,11 +573,8 @@ class AnnotationCanvas final : public QWidget {
     std::function<void(const QRect&)> captureRectChanged;
     QRect resizeBounds;
 
-    bool scrollEnabled=false, liveScroll=false, annotationsReady=true;
+    bool annotationsReady=true;
     qreal annotationOpacity=1,annotationOffset=0;
-    std::optional<ScrollLayout> scrollLayout;
-    std::optional<ScrollLayout> fadingLayout;
-    std::function<void(QPointF,double,int,bool,bool)> scrollRequested;
     std::shared_ptr<const AnnotationSnapshot> snapshot() const {
         return std::make_shared<AnnotationSnapshot>(AnnotationSnapshot{m_annotations,m_history,m_historyPosition,m_selected,base,m_displayRect,m_zoom,m_pan,m_fitToViewport});
     }
@@ -669,45 +582,11 @@ class AnnotationCanvas final : public QWidget {
         if(!state) return;
         cancelGesture(); m_editingTextIndex=-1; base=state->base; m_annotations=state->annotations; m_history=state->history;
         m_historyPosition=state->position; m_selected=state->selected; m_displayRect=state->display; m_zoom=state->zoom; m_pan=state->pan; m_fitToViewport=state->fitToViewport;
-        scrollLayout.reset(); fadingLayout.reset(); liveScroll=false; annotationsReady=true; annotationOpacity=1; annotationOffset=0; notify();
-    }
-    void scrollImage(const QImage& image,const ScrollLayout& layout,bool live) {
-        if(image.isNull()) return;
-        if(!scrollLayout) {
-            auto anchor=[&](Annotation& a) { a.scrollAnchored=true; a.documentY=0; a.anchorLayout=layout; };
-            for(auto& a:m_annotations) anchor(a);
-            for(auto& e:m_history) { anchor(e.before); anchor(e.after); for(auto& a:e.all) anchor(a); }
-        }
-        if(!scrollLayout || scrollLayout->viewportY!=layout.viewportY) cancelGesture();
-        if (fadingLayout && fadingLayout->frameSize != layout.frameSize)
-            fadingLayout = layout;
-        scrollLayout=layout; liveScroll=live; base=image; base.setDevicePixelRatio(1);
-        resizeBounds={}; notify();
-    }
-    QImage annotatedPreview(const QImage& preview,const ScrollLayout& layout) const {
-        if(preview.isNull()) return {};
-        QImage result=preview.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        QPainter p(&result); p.scale(qreal(result.width())/layout.frameSize.width(),qreal(result.height())/layout.outputHeight());
-        for(auto a:m_annotations) {
-            a.scrollAnchored=true;
-            if(a.tool!=Tool::Mosaic) { drawMappedAnnotation(p,base,a,layout,false); continue; }
-            const qreal sx=qreal(result.width())/layout.frameSize.width(),sy=qreal(result.height())/layout.outputHeight();
-            for(const auto& piece:annotationPieces(a,layout,false)) {
-                auto scaled=a; for(auto& pt:scaled.points) pt=QPointF(pt.x()*sx,(pt.y()+piece.dy)*sy);
-                scaled.width*=sx;
-                p.save(); p.resetTransform(); p.setClipRect(QRectF(piece.clip.x()*sx,(piece.clip.y()+piece.dy)*sy,piece.clip.width()*sx,piece.clip.height()*sy));
-                drawAnnotation(p,preview,scaled); p.restore();
-            }
-        }
-        return result;
+        annotationsReady=true; annotationOpacity=1; annotationOffset=0; notify();
     }
     void presentation(bool ready,qreal opacity,qreal offset) {
         if(!ready) {
-            if (annotationsReady)
-                fadingLayout = scrollLayout.value_or(ScrollLayout{base.rect(), base.size()});
             cancelGesture();
-        } else {
-            fadingLayout.reset();
         }
         annotationsReady=ready; annotationOpacity=opacity; annotationOffset=offset; update();
     }
@@ -754,7 +633,7 @@ class AnnotationCanvas final : public QWidget {
 
     void setImage(const QImage& image, bool preserve) {
         const bool sameSize = image.size() == base.size();
-        if(!preserve) { scrollLayout.reset(); fadingLayout.reset(); liveScroll=false; annotationsReady=true; annotationOpacity=1; annotationOffset=0; }
+        if(!preserve) { annotationsReady=true; annotationOpacity=1; annotationOffset=0; }
         base = image;
         base.setDevicePixelRatio(1.0);
         m_draft.reset();
@@ -777,7 +656,7 @@ class AnnotationCanvas final : public QWidget {
             return {};
         QPainter painter(&output);
         for (const auto& annotation : m_annotations)
-            drawMappedAnnotation(painter, base, annotation,scrollLayout,false);
+            drawAnnotation(painter, base, annotation);
         return output;
     }
 
@@ -863,7 +742,7 @@ class AnnotationCanvas final : public QWidget {
         QVector<Gesture::Point> points;
         for(const auto& p:touch->points()) if(p.state()!=QEventPoint::State::Released) points.push_back({p.id(),p.position()});
         if(event->type()==QEvent::TouchCancel) points.clear();
-        const auto updates=m_touch.update(points,event->type()==QEvent::TouchCancel,scrollLayout.has_value() && !liveScroll);
+        const auto updates=m_touch.update(points,event->type()==QEvent::TouchCancel,false);
         if (points.empty()) m_touchDevice = nullptr;
         auto mouse=[&](QEvent::Type type,QPointF at) {
             QMouseEvent e(type,at,mapToGlobal(at),Qt::LeftButton,type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
@@ -889,11 +768,8 @@ class AnnotationCanvas final : public QWidget {
                 }
                 m_resizeEdges=0; m_touchBefore.reset(); notify(); break;
             case Gesture::Action::Scroll:
-                if(scrollEnabled && scrollRequested) scrollRequested(mapToGlobal(u.position),u.delta,0,true,false);
-                else if(scrollLayout && !liveScroll) { m_pan+=u.movement; update(); if(viewChanged) viewChanged(); }
                 break;
             case Gesture::Action::EndScroll:
-                if(scrollEnabled && scrollRequested) scrollRequested(mapToGlobal(u.position),0,0,true,false);
                 break;
             default: break;
             }
@@ -922,30 +798,22 @@ class AnnotationCanvas final : public QWidget {
         const QRect visible = rect.toAlignedRect().intersected(this->rect());
         const int startX = visible.left() - (visible.left() % check);
         const int startY = visible.top() - (visible.top() % check);
-        if(!liveScroll && !externalImagePresentation) for (int y = startY; y <= visible.bottom(); y += check)
+        if(!externalImagePresentation) for (int y = startY; y <= visible.bottom(); y += check)
             for (int x = startX; x <= visible.right(); x += check)
                 painter.fillRect(QRect(x, y, check, check), ((x / check + y / check) & 1) ? QColor(72, 77, 86) : QColor(94, 100, 111));
         painter.setTransform(transform);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        if(!liveScroll && !externalImagePresentation) painter.drawImage(QPoint(0, 0), base);
+        if(!externalImagePresentation) painter.drawImage(QPoint(0, 0), base);
         painter.setOpacity(annotationOpacity);
         painter.translate(0,annotationOffset / transform.m22());
-        // Registration keeps advancing while the ink fades. Keep its last
-        // visible placement fixed until it is hidden, then reveal the new one.
-        const auto& displayLayout = fadingLayout ? fadingLayout : scrollLayout;
         for (int i = 0; i < static_cast<int>(m_annotations.size()); ++i)
-            if (!externalAnnotationPresentation && i != m_editingTextIndex) drawMappedAnnotation(painter, base, m_annotations[i],displayLayout,liveScroll);
+            if (!externalAnnotationPresentation && i != m_editingTextIndex) drawAnnotation(painter, base, m_annotations[i]);
         if (m_draft && !externalAnnotationPresentation)
-            drawMappedAnnotation(painter, base, *m_draft,displayLayout,liveScroll);
+            drawAnnotation(painter, base, *m_draft);
         if (!textLayerOn && m_selected >= 0 && m_selected != m_editingTextIndex && m_selected < static_cast<int>(m_annotations.size())) {
             QPainterPath selectedPath;
             const auto& selected=m_annotations[m_selected];
-            if(displayLayout && selected.scrollAnchored) {
-                for(const auto& piece:annotationPieces(selected,*displayLayout,liveScroll)) {
-                    QPainterPath clip; clip.addRect(piece.clip);
-                    selectedPath.addPath(QTransform::fromTranslate(0,piece.dy).map(annotationPath(selected).intersected(clip)));
-                }
-            } else selectedPath=annotationPath(selected);
+            selectedPath=annotationPath(selected);
             const QRectF selectedBounds=selectedPath.boundingRect();
             painter.setBrush(Qt::NoBrush);
             drawMarker(painter, QPen(palette().color(QPalette::Highlight), 1.5 / transform.m11(), Qt::DashLine), 1.0 / transform.m11(), [&] {
@@ -971,7 +839,6 @@ class AnnotationCanvas final : public QWidget {
     void mousePressEvent(QMouseEvent* event) override {
         if (textLayerOn && event->button() != Qt::MiddleButton && !(m_spaceDown && event->button() == Qt::LeftButton)) { event->accept(); return; }
         inputTiming();
-        if(liveScroll && !annotationsReady) { event->accept(); return; }
         if (pressed) pressed();
         if (event->button() == Qt::LeftButton && !m_spaceDown && (m_resizeEdges = resizeEdgesAt(event->position()))) {
             finishEditing();
@@ -1020,9 +887,6 @@ class AnnotationCanvas final : public QWidget {
             return;
         }
         Annotation annotation;
-        annotation.scrollAnchored=scrollLayout.has_value() && liveScroll;
-        annotation.documentY=scrollLayout?scrollLayout->viewportY:0;
-        annotation.anchorLayout=scrollLayout;
         annotation.tool = tool;
         annotation.variant = variant;
         annotation.color = color;
@@ -1155,12 +1019,9 @@ class AnnotationCanvas final : public QWidget {
         m_editingTextIndex = index;
         update();
         int dy=0;
-        if(scrollLayout && before.scrollAnchored) for(const auto& piece:annotationPieces(before,*scrollLayout,liveScroll))
-            if(piece.clip.translated(0,piece.dy).contains(point)) { dy=piece.dy; break; }
-        Annotation visible=before; for(auto& p:visible.points) p.ry()+=dy;
+        Annotation visible=before;
         requestText(visible, imageTransform(), [this, before, index,dy](std::optional<Annotation> text, bool final) {
             if (text && index < static_cast<int>(m_annotations.size())) {
-                for(auto& p:text->points) p.ry()-=dy;
                 m_annotations[index] = *text;
                 if (final) {
                     if (text->text.trimmed().isEmpty()) commit({Edit::Kind::Remove, index, before, {}});
@@ -1188,12 +1049,6 @@ class AnnotationCanvas final : public QWidget {
         }
         if(!(event->modifiers() & Qt::ControlModifier)) {
             if(m_draft || m_dragBefore || m_resizeEdges || m_panning) { event->accept(); return; }
-            if(scrollEnabled && scrollRequested) {
-                const double delta=event->pixelDelta().isNull() ? -event->angleDelta().y()/8.0 : -event->pixelDelta().y();
-                scrollRequested(event->globalPosition(),delta,-event->angleDelta().y(),!event->pixelDelta().isNull(),event->inverted());
-            } else if(scrollLayout && !liveScroll) {
-                m_pan.ry()+=event->pixelDelta().isNull()?event->angleDelta().y()/2.0:event->pixelDelta().y(); update();
-            }
             event->accept(); return;
         }
         const QPointF anchor = imageTransform().inverted().map(event->position());
@@ -1337,12 +1192,7 @@ class AnnotationCanvas final : public QWidget {
         for (int index = static_cast<int>(m_annotations.size()) - 1; index >= 0; --index) {
             const auto& annotation = m_annotations[index];
             QPainterPath path;
-            if(scrollLayout && annotation.scrollAnchored) {
-                for(const auto& piece:annotationPieces(annotation,*scrollLayout,liveScroll)) {
-                    QPainterPath clip; clip.addRect(piece.clip);
-                    path.addPath(QTransform::fromTranslate(0,piece.dy).map(annotationPath(annotation).intersected(clip)));
-                }
-            } else path=annotationPath(annotation);
+            path=annotationPath(annotation);
             QPainterPathStroker stroker;
             stroker.setWidth(std::max(annotation.width, tolerance * 2.0));
             const bool filled = annotation.tool == Tool::Text || annotation.tool == Tool::Number || annotation.tool == Tool::Mosaic || annotation.tool == Tool::Spotlight || annotation.variant == Variant::Filled || annotation.variant == Variant::RoundedFilled;
@@ -2097,7 +1947,6 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
         m_impl->positionToolbar();
         emit annotationsChanged();
     };
-    ui.canvas->scrollRequested = [this](QPointF p,double d,int discrete,bool finger,bool inverted) { emit scrollRequested(p,d,discrete,finger,inverted); };
     ui.canvas->viewChanged = [this] { m_impl->syncOcrView(); m_impl->positionToolbar(); emit imageDisplayGeometryChanged(); };
     ui.canvas->captureRectChanged = [this](const QRect& rect) { emit captureRectChangeRequested(rect); };
     ui.canvas->pressed = [this] { m_impl->closePanels(); };
@@ -2496,9 +2345,6 @@ void AnnotationEditor::restore(const std::shared_ptr<const AnnotationSnapshot>& 
     m_impl->finishTextEditing(false);
     m_impl->canvas->restore(state);
 }
-void AnnotationEditor::setScrollImage(const QImage& image,const hyprcapture::ui::ScrollLayout& layout,bool live) { m_impl->canvas->scrollImage(image,layout,live); }
-void AnnotationEditor::setScrollEnabled(bool enabled) { m_impl->canvas->scrollEnabled=enabled; }
-void AnnotationEditor::setLiveScrollPresentation(bool live) { m_impl->canvas->liveScroll=live; m_impl->canvas->update(); }
 void AnnotationEditor::setExternalImagePresentation(bool enabled, bool includesAnnotations) {
     auto* canvas = m_impl->canvas;
     const bool annotations = enabled && includesAnnotations;
@@ -2515,4 +2361,3 @@ void AnnotationEditor::setSaveActionVisible(bool visible) {
 bool AnnotationEditor::externalImagePresentation() const { return m_impl->canvas->externalImagePresentation; }
 bool AnnotationEditor::externalAnnotationPresentation() const { return m_impl->canvas->externalAnnotationPresentation; }
 void AnnotationEditor::setAnnotationPresentation(bool ready,qreal opacity,qreal offset) { m_impl->canvas->presentation(ready,opacity,offset); }
-QImage AnnotationEditor::annotatedPreview(const QImage& image,const hyprcapture::ui::ScrollLayout& layout) const { return m_impl->canvas->annotatedPreview(image,layout); }

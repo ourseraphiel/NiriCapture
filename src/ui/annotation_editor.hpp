@@ -6,7 +6,6 @@
 #include <QWidget>
 #include <memory>
 #include <functional>
-#include "ui/scroll_stitcher.hpp"
 #include "shared/config.hpp"
 
 struct AnnotationSnapshot;
@@ -32,14 +31,10 @@ class AnnotationEditor final : public QWidget {
     std::shared_ptr<const AnnotationSnapshot> snapshot() const;
     void restore(const std::shared_ptr<const AnnotationSnapshot>& snapshot);
     // Original object coordinates and history remain immutable as the canvas grows.
-    void setScrollImage(const QImage& image, const hyprcapture::ui::ScrollLayout& layout, bool live);
-    void setScrollEnabled(bool enabled);
-    void setLiveScrollPresentation(bool live);
     void setExternalImagePresentation(bool enabled, bool includesAnnotations = false);
     bool externalImagePresentation() const;
     bool externalAnnotationPresentation() const;
     void setAnnotationPresentation(bool ready, qreal opacity = 1, qreal offset = 0);
-    QImage annotatedPreview(const QImage& preview, const hyprcapture::ui::ScrollLayout& layout) const;
     QRect canvasGeometry() const;
     QWidget* toolbarWidget() const;
     QRect toolbarGeometry() const;
@@ -56,7 +51,6 @@ class AnnotationEditor final : public QWidget {
 
   signals:
     void imageDisplayGeometryChanged();
-    void scrollRequested(const QPointF& globalPosition, double delta, int discrete, bool finger, bool inverted);
     void confirmRequested();
     void saveRequested();
     void cancelRequested();

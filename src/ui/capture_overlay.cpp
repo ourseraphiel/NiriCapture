@@ -2,7 +2,6 @@
 #include "shared/thumbnail_config.hpp"
 #include "ui/timing.hpp"
 #include "ui/mapped_image.hpp"
-#include "ui/scroll_capture.hpp"
 #include <QVariantAnimation>
 #include "ui/material_icon.hpp"
 #include <QScrollArea>
@@ -1045,7 +1044,6 @@ CaptureOverlay::CaptureOverlay(const CaptureOverlay& source, const QRect& overla
       m_recordError(source.m_recordError),
       m_sessionDecoded(source.m_sessionDecoded),
       m_regionCaptureAvailable(source.m_regionCaptureAvailable),
-      m_scrollSessionVersion(source.m_scrollSessionVersion),
       m_confirmBeforeCapture(source.m_confirmBeforeCapture),
       m_overlayActive(active),
       m_cursorLogicalPosition(source.m_cursorLogicalPosition),
@@ -1179,7 +1177,6 @@ void CaptureOverlay::parseSessionJson(const QString& json) {
 
     m_sessionDecoded = true;
     m_regionCaptureAvailable = decoded->regionCaptureAvailable;
-    m_scrollSessionVersion = decoded->scrollSessionVersion;
     m_defaults = decoded->defaults;
     m_mode = m_defaults.mode;
     if (decoded->cursorPosition) {
@@ -1649,7 +1646,6 @@ void CaptureOverlay::beginPendingConfirm(hyprcapture::CaptureMode mode) {
     }
 
     m_mode = mode;
-    if(m_scrollSessionVersion>=1) { beginInPlaceEdit(); return; }
     m_pendingConfirm = true;
     m_confirmDragMode = ConfirmDragMode::None;
     m_dragging = false;
@@ -1817,19 +1813,18 @@ void CaptureOverlay::updateToolbarControlsForMode() {
         cancel->setVisible(!m_editing);
     for (auto* button : m_toolbar->findChildren<QPushButton*>("captureModeButton")) {
         const auto mode = hyprcapture::parseCaptureMode(button->property("captureMode").toString().toStdString());
-        const bool visible = !m_scrollResult && (m_editing || !m_defaults.fushionMode || mode == hyprcapture::CaptureMode::Fullscreen);
+        const bool visible = (m_editing || !m_defaults.fushionMode || mode == hyprcapture::CaptureMode::Fullscreen);
         button->setVisible(visible);
         button->setFixedSize(visible ? QSize(36, 32) : QSize(0, 0));
         button->setChecked(mode == m_mode);
     }
     if (m_fullscreenScope) {
-        const bool visible = !m_scrollResult && hasMultipleMonitors() && (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Fullscreen);
+        const bool visible = hasMultipleMonitors() && (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Fullscreen);
         m_fullscreenScope->setControlVisible(visible);
     }
 
     if (m_windowBackground) {
-        const bool visible = m_scrollResult ? !m_scrollOriginal.isNull() :
-            (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Window);
+        const bool visible = (m_defaults.fushionMode || m_mode == hyprcapture::CaptureMode::Window);
         m_windowBackground->setControlVisible(visible);
     }
 
@@ -1939,7 +1934,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
     painter.fillRect(rect(), Qt::transparent);
-    if (!m_overlayActive || m_scrolling)
+    if (!m_overlayActive)
         return;
     m_paintedSelectionBounds = selectionPaintBounds();
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
@@ -1978,7 +1973,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     // The mask follows the selection.
     if (m_editing && m_editor) {
         undimmed.addRect(m_editor->canvasGeometry());
-        if (m_mode == hyprcapture::CaptureMode::Window && !m_scrollResult) {
+        if (m_mode == hyprcapture::CaptureMode::Window) {
             if (const auto* window = selectedWindow()) {
                 const bool crop = (currentWindowBorder() == hyprcapture::DecorationPolicy::Remove ||
                                    currentWindowShadow() == hyprcapture::DecorationPolicy::Remove) &&
@@ -3054,12 +3049,6 @@ void CaptureOverlay::updateStatus() {
         return;
     }
 
-    if (m_scrollResult) {
-        setStatusText("Long screenshot");
-        relayoutToolbar();
-        return;
-    }
-
     if (pendingConfirmActive()) {
         if (m_mode == hyprcapture::CaptureMode::Window && !windowCaptureAvailable()) {
             setMissingWindowCaptureStatus();
@@ -3119,7 +3108,7 @@ void CaptureOverlay::relayoutToolbar() {
     if (m_editing && m_editor) {
         m_editor->setGeometry(rect());
         m_editor->setImageDisplayRect(m_editImageRect);
-        m_editor->setCaptureToolbarSize(m_scrollResult && m_scrollOriginal.isNull() ? QSize{} : m_toolbar->size());
+        m_editor->setCaptureToolbarSize(m_toolbar->size());
         m_toolbar->move(m_editor->captureToolbarGeometry().topLeft());
         m_toolbar->raise();
     } else {
@@ -3371,118 +3360,6 @@ QImage CaptureOverlay::renderResultImage() {
     return image;
 }
 
-QImage CaptureOverlay::scrollWindowBackground(const QImage& frame, const QRect& geometry) {
-    auto* window = selectedWindow();
-    const auto backgroundMode = currentWindowBackground();
-    if (!window || backgroundMode == hyprcapture::WindowBackground::Transparent)
-        return QImage{};
-    if (backgroundMode == hyprcapture::WindowBackground::Real)
-        hydrateWindowArtifact(*window);
-    QImage background(frame.size(), QImage::Format_RGBA8888);
-    background.fill(Qt::transparent);
-    bool painted = false;
-    if (backgroundMode == hyprcapture::WindowBackground::Real && !window->realBackground.isNull()) {
-        const QRect source = projectedImageRect(geometry, window->fullGeometry, window->realBackground.size());
-        if (source.isValid()) {
-            QPainter painter(&background);
-            painter.drawImage(background.rect(), window->realBackground, source);
-            painted = true;
-        }
-    }
-    if (!painted && paintWindowBackground(background, backgroundMode)) {
-        painted = true;
-    }
-    if (!painted)
-        return QImage{};
-    clipWindowBackgroundToFrame(background, geometry, window->visibleGeometry,
-                                window->fullscreen ? 0.0 : window->rounding, window->roundingPower);
-    return background;
-}
-
-QImage CaptureOverlay::renderScrollResultImage() {
-    const auto& original = m_scrollOriginal.isNull() ? m_scrollSdrImage : m_scrollOriginal;
-    if (original.isNull())
-        return {};
-    auto background = scrollWindowBackground(m_scrollFirstFrame, m_scrollGeometry);
-    if (background.isNull()) return original;
-    QImage image(original.size(), QImage::Format_ARGB32);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    const int top = m_scrollLayout.content.top();
-    const int bottom = m_scrollLayout.content.bottom() + 1;
-    const int footer = background.height() - bottom;
-    // Extend only the content band; keep the original top/bottom clipping and
-    // rounded corners at native size. The window pixels remain unmodified.
-    painter.drawImage(QRect(0, 0, image.width(), top), background,
-                      QRect(0, 0, background.width(), top));
-    painter.drawImage(QRect(0, top, image.width(), image.height() - top - footer), background,
-                      QRect(0, top, background.width(), bottom - top));
-    painter.drawImage(QRect(0, image.height() - footer, image.width(), footer), background,
-                      QRect(0, bottom, background.width(), footer));
-    painter.drawImage(QPoint{}, original);
-    return image;
-}
-
-void CaptureOverlay::beginScrollCapture() {
-    ScopedUiTiming timing("overlay.scroll_prepare");
-    if(m_scrollController || m_scrolling || !m_editing || !m_editor || m_scrollResult || m_scrollSessionVersion<1 ||
-       (selectedWindow() && selectedWindow()->stagePreview)) return;
-    auto beforeCapture=std::make_shared<QRect>(m_editImageRect);
-    QRect capture=m_editImageRect;
-    QString address;
-    if(m_mode==hyprcapture::CaptureMode::Window) {
-        const auto* window=selectedWindow(); if(!window) return;
-        capture=globalToLocalRect(window->fullGeometry); address=window->address;
-    }
-    if(capture.isEmpty()) return;
-    auto* controller=new hyprcapture::ui::ScrollCaptureController(this);
-    QString error;
-    if(!controller->prepare(localToDesktopLogicalRect(capture),error,address)) { delete controller; m_recordError=error; return; }
-    m_scrollController=controller; controller->setEditor(m_editor);
-    if (!address.isEmpty()) {
-        controller->setWindowBackgroundProvider([this](const QImage& frame, const QRect& geometry) {
-            return scrollWindowBackground(frame, geometry);
-        });
-    }
-    connect(controller,&hyprcapture::ui::ScrollCaptureController::began,this,[this,controller,beforeCapture] {
-        *beforeCapture=m_editImageRect;
-        const QRect capture=QRect(mapFromGlobal(controller->captureGeometry().topLeft()),controller->captureGeometry().size());
-        traceTiming("overlay.scroll_began");
-        m_scrolling=true; m_pendingConfirm=false; m_dragging=false;
-        hideOptionPopups(); m_toolbar->hide();
-        m_editor->setRegionResizeBounds({}); m_editImageRect=capture;
-        emit scrollingChanged(true); update(); controller->raise();
-    });
-    connect(controller,&hyprcapture::ui::ScrollCaptureController::completed,this,[this,controller](const QImage& image) {
-        const QRect start=QRect(mapFromGlobal(controller->previewGeometry().topLeft()),controller->previewGeometry().size());
-        m_scrolling=false; m_scrollResult=true; m_scrollController=nullptr;
-        m_scrollSdrImage = image;
-        m_scrollOriginal=controller->originalResult(); m_scrollFirstFrame=controller->originalFirstFrame();
-        m_scrollGeometry=controller->originalGeometry(); m_scrollLayout=controller->resultLayout();
-        m_editor->setScrollEnabled(false);
-        auto result=image; hyprcapture::ui::applyWatermark(result,m_defaults);
-        m_editor->setScrollImage(result,controller->resultLayout(),false);
-        m_editor->setAnnotationPresentation(true); m_editor->setImageDisplayRect({});
-        const QRect destination=m_editor->canvasGeometry();
-        m_editImageRect={}; emit scrollingChanged(false); updateToolbarControlsForMode(); updateStatus();
-        m_editor->setEnabled(false); m_editor->toolbarWidget()->hide(); m_toolbar->hide();
-        auto* animation=new QVariantAnimation(this); animation->setDuration(260); animation->setEasingCurve(QEasingCurve::OutCubic); animation->setStartValue(start); animation->setEndValue(destination);
-        connect(animation,&QVariantAnimation::valueChanged,m_editor,[this](const QVariant& v) { m_editor->setImageDisplayRect(v.toRect()); });
-        connect(animation,&QVariantAnimation::finished,this,[this,animation] { m_editor->setImageDisplayRect({}); m_editor->setEnabled(true); m_editor->toolbarWidget()->show(); m_toolbar->setVisible(!m_scrollOriginal.isNull()); m_editor->setFocus(); animation->deleteLater(); });
-        animation->start(); controller->deleteLater(); update();
-    });
-    connect(controller,&hyprcapture::ui::ScrollCaptureController::cancelled,this,[this,controller,beforeCapture] {
-        m_scrolling=false; m_scrollController=nullptr; m_editImageRect=*beforeCapture; m_editor->setScrollEnabled(false);
-        m_editor->setImageDisplayRect(m_editImageRect); m_editor->setAnnotationPresentation(true);
-        m_editor->setRegionResizeBounds(m_mode==hyprcapture::CaptureMode::Region?regionCaptureBounds():QRect{});
-        emit scrollingChanged(false); m_toolbar->show(); m_editor->toolbarWidget()->show(); updateToolbarControlsForMode(); updateStatus(); update();
-        controller->deleteLater();
-    });
-    connect(controller,&hyprcapture::ui::ScrollCaptureController::failed,this,[this](const QString& reason) { m_recordError=reason; updateStatus(); });
-    controller->start(); m_editor->setScrollEnabled(true);
-    controller->exclude({QRect(m_editor->toolbarWidget()->mapToGlobal(QPoint{}),m_editor->toolbarWidget()->size()),QRect(m_toolbar->mapToGlobal(QPoint{}),m_toolbar->size())});
-}
-
 void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     traceTiming("overlay.begin_edit_requested");
     ScopedUiTiming timing("overlay.begin_edit");
@@ -3515,7 +3392,7 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     // belongs to another workspace, not the sidebar thumbnail. Desktop windows
     // retain their original position, including those crossing output edges.
     const bool stageWindow = m_mode == hyprcapture::CaptureMode::Window && selectedWindow() && selectedWindow()->stagePreview;
-    if (stageWindow || m_scrollResult || (m_mode != hyprcapture::CaptureMode::Window && !rect().contains(m_editImageRect)))
+    if (stageWindow || (m_mode != hyprcapture::CaptureMode::Window && !rect().contains(m_editImageRect)))
         m_editImageRect = {};
     if (!m_editor) {
         m_editor = new AnnotationEditor(this);
@@ -3529,7 +3406,7 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
             update(); // Repaint the mask when the editor moves/resizes.
         });
         connect(m_editor, &AnnotationEditor::captureRectChangeRequested, this, [this](const QRect& requested) {
-            if (!m_editing || m_finishing || m_scrollResult || m_mode != hyprcapture::CaptureMode::Region) return;
+            if (!m_editing || m_finishing || m_mode != hyprcapture::CaptureMode::Region) return;
             const QRect target = requested.intersected(regionCaptureBounds());
             if (!regionSelectionValid(target)) return;
             const QPoint previousStart = m_dragStart, previousEnd = m_dragEnd;
@@ -3540,34 +3417,25 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
             hyprcapture::ui::applyWatermark(image, m_defaults);
             m_editImageRect = target;
             m_editor->replaceCaptureImage(image, target);
-            if(m_scrollController) m_scrollController->updateTarget(localToDesktopLogicalRect(target));
             updateStatus();
             update();
-        });
-        connect(m_editor,&AnnotationEditor::scrollRequested,this,[this](const QPointF& p,double d,int discrete,bool finger,bool inverted) {
-            if(m_scrollController) m_scrollController->scroll(p,d,discrete,finger,inverted);
         });
         connect(m_editor, &AnnotationEditor::saveRequested, this, [this] {
             if (m_finishing) return;
             const bool previousSave = std::exchange(m_defaults.save, true);
-            if (m_scrolling && m_scrollController) m_scrollController->finish();
-            else {
-                exportInPlaceImage();
-                // Nothing started: Capture stays clipboard-only for a retry.
-                if (!m_finishing) m_defaults.save = previousSave;
-            }
+            exportInPlaceImage();
+            // Nothing started: Capture stays clipboard-only for a retry.
+            if (!m_finishing) m_defaults.save = previousSave;
         });
         connect(m_editor, &AnnotationEditor::confirmRequested, this,
-                [this] { if(m_scrolling && m_scrollController) m_scrollController->finish(); else exportInPlaceImage(); });
-        connect(m_editor,&AnnotationEditor::cancelRequested,this,[this] { if(m_scrolling && m_scrollController) m_scrollController->cancel(); else cancelCapture(); });
+                [this] { exportInPlaceImage(); });
+        connect(m_editor,&AnnotationEditor::cancelRequested,this,[this] { cancelCapture(); });
         connect(m_editor, &AnnotationEditor::pinRequested, this, &CaptureOverlay::pinInPlaceImage);
         connect(m_editor, &AnnotationEditor::reselectRequested, this, &CaptureOverlay::leaveInPlaceEdit);
         connect(m_editor, &AnnotationEditor::toolbarGeometryChanged, this, [this] {
             if (m_editing && m_toolbar) {
                 m_toolbar->move(m_editor->captureToolbarGeometry().topLeft());
                 m_toolbar->raise();
-                if(m_scrolling) m_toolbar->hide();
-                if(m_scrollController) m_scrollController->exclude({QRect(m_editor->toolbarWidget()->mapToGlobal(QPoint{}),m_editor->toolbarWidget()->size()),QRect(m_toolbar->mapToGlobal(QPoint{}),m_toolbar->size())});
             }
         });
     }
@@ -3577,7 +3445,7 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     m_dragging = false;
     m_recordError.clear();
     m_editor->setGeometry(rect());
-    m_editor->setRegionResizeBounds(!m_scrollResult && m_mode == hyprcapture::CaptureMode::Region ? regionCaptureBounds() : QRect());
+    m_editor->setRegionResizeBounds(m_mode == hyprcapture::CaptureMode::Region ? regionCaptureBounds() : QRect());
     m_editor->setSaveActionVisible(!m_defaults.save);
     m_editor->setImage(image, false);
     m_editor->setImageDisplayRect(m_editImageRect);
@@ -3589,37 +3457,28 @@ void CaptureOverlay::beginInPlaceEdit(const QImage& capturedImage) {
     update();
     emit editingChanged(true);
     traceTiming("overlay.editor_ready");
-    beginScrollCapture();
 }
 
 void CaptureOverlay::refreshInPlaceImage() {
     if (!m_editing || !m_editor)
         return;
-    auto image = m_scrollResult ? renderScrollResultImage() : renderResultImage();
+    auto image = renderResultImage();
     if (image.isNull()) {
         m_recordError = tr("Could not capture the selected target");
         updateStatus();
         return;
     }
     hyprcapture::ui::applyWatermark(image, m_defaults);
-    if (m_scrollResult)
-        m_editor->setScrollImage(image, m_scrollLayout, false);
-    else
-        m_editor->setImage(image, true);
+    m_editor->setImage(image, true);
     m_editor->setImageDisplayRect(m_editImageRect);
     m_recordError.clear();
 }
 
 void CaptureOverlay::leaveInPlaceEdit() {
-    if(m_scrolling) return;
-    if(m_scrollController) { auto* controller=m_scrollController; m_scrollController=nullptr; controller->disconnect(this); delete controller; }
     if (!m_editing)
         return;
     m_editing = false;
     m_perMonitorGeometry = {};
-    m_scrollResult = false;
-    m_scrollOriginal = {}; m_scrollFirstFrame = {};
-    m_scrollSdrImage = {};
     m_toolbar->show();
     m_editor->hide();
     m_editedOutput = {};
@@ -3636,9 +3495,8 @@ void CaptureOverlay::leaveInPlaceEdit() {
 }
 
 void CaptureOverlay::exportInPlaceImage() {
-    if (!m_editing || m_finishing || !m_editor || m_scrolling)
+    if (!m_editing || m_finishing || !m_editor)
         return;
-    if(m_scrollController) { auto* controller=m_scrollController; m_scrollController=nullptr; controller->disconnect(this); delete controller; }
     m_editedOutput = m_editor->resultImage();
     if (m_editedOutput.isNull())
         return;
@@ -3772,7 +3630,7 @@ void CaptureOverlay::pinInPlaceImage() {
 }
 
 void CaptureOverlay::finishCapture() {
-    if (m_finishing || m_scrolling)
+    if (m_finishing)
         return;
     if (m_defaults.inPlaceEditToolbar) {
         beginInPlaceEdit();
