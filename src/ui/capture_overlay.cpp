@@ -341,9 +341,6 @@ QString toolbarStyleSheet(const QPalette& palette) {
     const QColor hover = mixedColor(window, highlight, 0.16);
     const QColor checked = mixedColor(window, highlight, 0.32);
     const QColor modeChecked = mixedColor(text, window, 0.72);
-    const QColor recordArmed = mixedColor(text, window, 0.68);
-    const QColor recordChecked(212, 48, 62);
-    const QColor recordPressed(176, 35, 48);
 
     return QStringLiteral(
                "#toolbar { background: %1; border: 1px solid %2; border-radius: 8px; }"
@@ -363,11 +360,7 @@ QString toolbarStyleSheet(const QPalette& palette) {
              cssRgba(checked, 220),
              cssRgba(highlightedText),
              cssRgba(highlight),
-             cssRgba(modeChecked),
-             cssRgba(recordArmed, 190),
-             cssRgba(recordChecked, 220),
-             cssRgba(recordPressed, 230),
-             cssRgba(mixedColor(window, text, 0.06)));
+             cssRgba(modeChecked));
 }
 
 bool imageSizeWithinBounds(const QSize& size) {
