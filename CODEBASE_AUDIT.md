@@ -726,6 +726,48 @@ from the code as written) or **Potential** (requires a stated precondition).
   Until then, the current warn-and-ignore is acceptable but should be called out in
   the README's limitations.
 
+### F40 — Runtime warning on every launch: `QString::arg: 4 argument(s) missing in #toolbar …`
+
+- **Severity:** Low
+- **Status:** Confirmed (reproduced via journal + extracted-function harnesses, 2026-12-14) — **fixed in `829caf8`** (see addendum at the end of this finding)
+- **Location:** `src/ui/capture_overlay.cpp:335-371` (`toolbarStyleSheet`), called at `:894`
+- **Problem:** The toolbar stylesheet template uses distinct placeholders `%1`–`%8`,
+  but the `.arg()` call passes **12** values. Qt 6.12's multi-arg `argToQString`
+  warns when supplied args exceed distinct placeholders
+  (`qWarning("QString::arg: %d argument(s) missing in %ls", numArgs − distinct, …)`),
+  hence "4 argument(s) missing" on every launch. No placeholder is unfilled —
+  the warning counts the four *surplus* arguments (args 9–12). Substitution maps
+  `%1`–`%8` to args 1–8 correctly, so rendering is unaffected (verified live:
+  hover/pressed/checked states of the Fullscreen/Region buttons all correct,
+  evidence in `~/niricapture-evidence/argwarn-*.png`).
+- **Evidence:**
+  - Template at `:348-358` uses `%1` (toolbar bg), `%2` (border), `%3` (text/labels),
+    `%4` (`QPushButton:hover`), `%5` (`:checked` bg), `%6`/`%7` (`:pressed` color/bg),
+    `%8` (`#captureModeButton:checked` and `:pressed` bg). `.arg()` at `:359-370`
+    passes 12 values; args 9–12 (`recordArmed`, `recordChecked`, `recordPressed`,
+    `mixedColor(window, text, 0.06)`) have no placeholder.
+  - Origin: Stage C (`dbf798a`) removed the recording/AEC stylesheet rules that used
+    `%9`–`%12` (`#recordToggleButton`, `#recordActiveButton`, `#aecRetest`) but kept
+    all 12 arguments. Before Stage C the template used `%1`–`%12` (12 distinct, 12 args, silent).
+  - Version check (2026-12-14): `pre-strip` (`c5c9229`) and `5e17372` templates use
+    `%1`–`%12` with 12 args — silent in extracted-function harnesses (full builds of
+    those commits need the unavailable `hyprland` pkg-config); `2c04a6b` and current
+    HEAD warn. First journal occurrence: 2026-12-13 19:54, from a binary built from
+    the Stage-C-era tree (template still containing `#dynamicRangeControl`, removed
+    in Stage D); Stage C itself committed 2026-12-13 20:04. 88 occurrences in the
+    retained journal.
+  - Note the warning goes to the journal on this system, not captured stderr —
+    grep of stderr files will miss it; use `journalctl --user | grep 'QString::arg'`.
+- **Suggested fix:** Drop the four surplus arguments (`capture_overlay.cpp:367-370`)
+  and the now-unused `recordArmed`/`recordChecked`/`recordPressed` locals
+  (`:344-346`). Output stylesheet is byte-identical; warning disappears.
+- **Addendum (2026-12-14):** Fixed in `829caf8` exactly as suggested. Verified:
+  generated stylesheet byte-identical before/after (sha256 `f28a8e20…`, 864 bytes,
+  extracted-function harness); `journalctl --user --since <marker>` shows zero
+  `QString::arg` lines after a fresh launch (marker 2026-12-14 21:59:38); toolbar
+  idle/hover/pressed rendering unchanged in live screenshots
+  (`~/niricapture-evidence/f40-*.png`); ctest at baseline.
+
 ---
 
 ## Positive Observations
@@ -823,7 +865,7 @@ save fails (F01), when a child or compositor hangs (F03–F05), and when fallbac
 engage (F07, F10, F13). None of these trigger on the happy path, which is why
 they survived — the happy path is also the best-tested part.
 
-**Counts:** 39 findings — **1 High, 11 Medium, 27 Low**; **24 Confirmed, 15 Potential**; 0 Critical.
+**Counts:** 40 findings — **1 High, 11 Medium, 28 Low**; **25 Confirmed, 15 Potential**; 0 Critical. (F40 added 2026-12-14 after the initial audit, which covered compiler warnings only.)
 (Severity counts include F11/F12 as Medium-Potential.)
 
 **Fix first, in order:**
