@@ -49,6 +49,7 @@ int main() {
     require(parseCaptureMode("window", CaptureMode::Region) == CaptureMode::Region, "window mode falls back to region");
     require(parseCaptureMode("bad", CaptureMode::Fullscreen) == CaptureMode::Fullscreen, "mode fallback");
     require(!CaptureDefaults{}.confirmBeforeCapture, "confirm before capture default");
+    require(CaptureDefaults{}.selectionGuides, "selection guides default");
     require(!CaptureDefaults{}.inPlaceEditToolbar, "in place editing defaults off");
     require(CaptureDefaults{}.language == "auto", "UI language defaults automatic");
     require(CaptureDefaults{}.screenshotNotification, "screenshot notification default");
@@ -114,6 +115,7 @@ int main() {
     session.defaults.overlayScope = OverlayScope::All;
     session.defaults.allowQuick = true;
     session.defaults.confirmBeforeCapture = true;
+    session.defaults.selectionGuides = false;
     session.defaults.inPlaceEditToolbar = true;
     session.defaults.language = "zh_CN";
     session.defaults.screenshotNotification = false;
@@ -138,6 +140,7 @@ int main() {
     require(json.find("\"overlayScope\":\"all\"") != std::string::npos, "overlay scope json");
     require(json.find("\"allowQuick\":true") != std::string::npos, "allow quick json");
     require(json.find("\"confirmBeforeCapture\":true") != std::string::npos, "confirm before capture json");
+    require(json.find("\"selectionGuides\":false") != std::string::npos, "selection guides json");
     require(json.find("\"inPlaceEditToolbar\":true") != std::string::npos, "in place editing json");
     require(json.find("\"language\":\"zh_CN\"") != std::string::npos, "UI language json");
     require(json.find("\"notificationBackend\"") == std::string::npos, "notification backend absent from json");
@@ -169,6 +172,7 @@ int main() {
     require(decoded->defaults.overlayScope == OverlayScope::All, "decoded overlay scope");
     require(decoded->defaults.allowQuick, "decoded allow quick");
     require(decoded->defaults.confirmBeforeCapture, "decoded confirm before capture");
+    require(!decoded->defaults.selectionGuides, "decoded selection guides");
     require(decoded->defaults.inPlaceEditToolbar, "decoded in place editing");
     require(decoded->defaults.language == "zh_CN", "decoded UI language");
     require(!decoded->defaults.screenshotNotification, "decoded screenshot notification");

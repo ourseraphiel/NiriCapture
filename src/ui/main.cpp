@@ -248,6 +248,7 @@ int main(int argc, char** argv) {
         {"pin-geometry", "Initial desktop logical rectangle for a desktop pin.", "x,y,width,height"},
         {"pin-consume-source", "Consume a validated private runtime image after loading a pin."},
         {"pin-ready-socket", "Private socket for acknowledging a desktop pin launch.", "path"},
+        {"selection-guides", "Draw crosshair guide lines across the monitor while selecting a region.", "0|1", "1"},
         {"fullscreen-preview-rounding", "Fullscreen preview rounding: auto, 0, or logical pixels.", "rounding", "auto"},
         {"save-dir", "Save directory.", "path", "$XDG_PICTURES_DIR/Screenshots"},
         {"filename-template", "Filename strftime template with {window_class}/{window_title}.", "template", "Screenshot-%Y-%m-%d-%H%M%S.png"},
@@ -410,6 +411,7 @@ int main(int argc, char** argv) {
     defaults.confirmBeforeCapture = flagValue(parser, "confirm-before-capture", defaults.confirmBeforeCapture);
     defaults.inPlaceEditToolbar = flagValue(parser, "in-place-edit-toolbar", defaults.inPlaceEditToolbar);
     defaults.language = parser.value("language").toStdString();
+    defaults.selectionGuides = flagValue(parser, "selection-guides", defaults.selectionGuides);
     defaults.fullscreenPreviewRounding = parser.value("fullscreen-preview-rounding").toStdString();
     defaults.saveDir = parser.value("save-dir").toStdString();
     defaults.filenameTemplate = parser.value("filename-template").toStdString();

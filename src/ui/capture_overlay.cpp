@@ -1024,7 +1024,17 @@ void CaptureOverlay::fadeOutThen(std::function<void()> finished) {
 
 void CaptureOverlay::enterEvent(QEnterEvent* event) {
     requestActivation();
+    rememberGuidePoint(event->position());
+    updateSelectionPaint();
     QMainWindow::enterEvent(event);
+}
+
+void CaptureOverlay::leaveEvent(QEvent* event) {
+    if (m_guidePoint) {
+        m_guidePoint.reset();
+        updateSelectionPaint();
+    }
+    QMainWindow::leaveEvent(event);
 }
 
 bool CaptureOverlay::event(QEvent* event) {
@@ -1351,6 +1361,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
     if (!m_overlayActive)
         return;
     m_paintedSelectionBounds = selectionPaintBounds();
+    m_paintedGuideRegion = selectionGuidePaintRegion();
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
     painter.setOpacity(m_overlayOpacity);
 
@@ -1425,6 +1436,26 @@ void CaptureOverlay::paintEvent(QPaintEvent*) {
             drawFullscreenPreview(cap);
         }
     }
+    if (selectionGuidesVisible()) {
+        const QPoint point = *m_guidePoint;
+        const QRect  screen = localScreenRectAt(point).intersected(rect());
+        if (screen.contains(point)) {
+            // A dark halo under a light hairline keeps the guides visible on any content.
+            const qreal x = point.x() + 0.5;
+            const qreal y = point.y() + 0.5;
+            const QLineF horizontal(screen.left(), y, screen.right() + 1, y);
+            const QLineF vertical(x, screen.top(), x, screen.bottom() + 1);
+            painter.save();
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            painter.setPen(QPen(QColor(0, 0, 0, 110), 3));
+            painter.drawLine(horizontal);
+            painter.drawLine(vertical);
+            painter.setPen(QPen(QColor(255, 255, 255, 220), 1));
+            painter.drawLine(horizontal);
+            painter.drawLine(vertical);
+            painter.restore();
+        }
+    }
 }
 
 void CaptureOverlay::mousePressEvent(QMouseEvent* event) {
@@ -1487,8 +1518,11 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* event) {
         }
     }
 
-    if (!m_dragging)
+    if (!m_dragging) {
+        if (m_defaults.selectionGuides)
+            updateSelectionPaint();
         return;
+    }
     m_dragEnd = clampedToRect(event->pos(), regionCaptureBounds());
     updateSelectionPaint();
 }
@@ -1658,8 +1692,38 @@ void CaptureOverlay::updateSelectionPaint() {
     const QRect next = selectionPaintBounds();
     if (next == rect())
         update();
-    else if (const QRegion dirty = QRegion(m_paintedSelectionBounds) | next; !dirty.isEmpty())
+    else if (const QRegion dirty = QRegion(m_paintedSelectionBounds) | next | m_paintedGuideRegion | selectionGuidePaintRegion(); !dirty.isEmpty())
         update(dirty);
+}
+
+bool CaptureOverlay::selectionGuidesVisible() const {
+    if (!m_defaults.selectionGuides || !m_guidePoint || m_editing || m_finishing || !m_overlayActive)
+        return false;
+    // During confirmation the guides only follow an active region drag or resize.
+    if (pendingConfirmActive())
+        return m_dragging && m_mode == hyprcapture::CaptureMode::Region;
+    return m_mode == hyprcapture::CaptureMode::Region;
+}
+
+QRegion CaptureOverlay::selectionGuidePaintRegion() const {
+    if (!selectionGuidesVisible())
+        return {};
+    const QPoint point = *m_guidePoint;
+    const QRect  screen = localScreenRectAt(point).intersected(rect());
+    if (!screen.contains(point))
+        return {};
+    constexpr int halo = 2;
+    QRegion region(QRect(screen.left(), point.y() - halo, screen.width(), 2 * halo + 1));
+    region |= QRect(point.x() - halo, screen.top(), 2 * halo + 1, screen.height());
+    return region;
+}
+
+void CaptureOverlay::rememberGuidePoint(const QPointF& localPosition) {
+    const QPoint point(static_cast<int>(std::floor(localPosition.x())), static_cast<int>(std::floor(localPosition.y())));
+    if (rect().contains(point))
+        m_guidePoint = point;
+    else
+        m_guidePoint.reset();
 }
 
 QRect CaptureOverlay::localScreenRectAt(const QPoint& localPos) const {
@@ -1741,6 +1805,7 @@ void CaptureOverlay::rememberCursorPosition(const QPointF& globalPosition) {
 }
 
 void CaptureOverlay::rememberCursorLocalPosition(const QPointF& localPosition) {
+    rememberGuidePoint(localPosition);
     rememberCursorPosition(localToDesktopLogicalPoint(QPoint(static_cast<int>(std::floor(localPosition.x())), static_cast<int>(std::floor(localPosition.y())))));
 }
 

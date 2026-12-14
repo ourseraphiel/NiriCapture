@@ -43,6 +43,7 @@ struct CaptureDefaults {
     bool             rememberSettings = false;
     bool             allowQuick = false;
     bool             confirmBeforeCapture = false;
+    bool             selectionGuides = true;
     std::string      fullscreenPreviewRounding = "auto";
     std::string      language = "auto";
     std::string      saveDir = "$XDG_PICTURES_DIR/Screenshots";
