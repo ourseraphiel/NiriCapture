@@ -16,6 +16,8 @@ struct CaptureOutputResult {
 };
 
 QString plannedCaptureOutputPath(const CaptureDefaults&, const QString& windowClass, const QString& windowTitle);
+enum class PngSaveResult { Saved, Collision, Failed };
+PngSaveResult savePngResult(const QImage&, const QString& path);
 bool savePng(const QImage&, const QString& path);
 CaptureOutputResult writeCaptureOutput(const QImage&, const CaptureDefaults&,
                                        const ClipboardSnapshotData&, const QString&, const QString&);

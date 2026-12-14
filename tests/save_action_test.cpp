@@ -267,4 +267,35 @@ int main(int argc, char** argv) {
     failed.defaults.saveDir = dir.path().toStdString();
     assert(failed.save());
 
+    // Atomic save (audit F09): pixel-identical content, no temp leftovers.
+    {
+        QTemporaryDir atomicDir;
+        assert(atomicDir.isValid());
+        const QString target = atomicDir.filePath(QStringLiteral("atomic.png"));
+        assert(savePngResult(image, target) == PngSaveResult::Saved);
+        assert(QImage(target).convertToFormat(QImage::Format_RGBA8888) == image);
+        assert(QDir(atomicDir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("atomic.png")});
+        assert((QFileInfo(target).permissions() & (QFileDevice::ReadOwner | QFileDevice::WriteOwner)) ==
+               (QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        assert(!(QFileInfo(target).permissions() &
+                 (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup |
+                  QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther | QFileDevice::ExeOwner)));
+        // Existing target: reported as a collision, never overwritten.
+        assert(savePngResult(image, target) == PngSaveResult::Collision);
+        assert(QImage(target).convertToFormat(QImage::Format_RGBA8888) == image);
+        assert(QDir(atomicDir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("atomic.png")});
+    }
+    // Read-only directory: clean failure, no partial or temp file left behind.
+    {
+        QTemporaryDir readOnlyDir;
+        assert(readOnlyDir.isValid());
+        assert(QFile::setPermissions(readOnlyDir.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        assert(savePngResult(image, readOnlyDir.filePath(QStringLiteral("atomic.png"))) == PngSaveResult::Failed);
+        assert(QDir(readOnlyDir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot).isEmpty());
+        assert(QFile::setPermissions(readOnlyDir.path(),
+                                     QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
 }

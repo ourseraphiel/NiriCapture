@@ -4,30 +4,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
-#include <QImageWriter>
 namespace hyprcapture::ui {
-
-bool savePng(const QImage& image, const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
-        return false;
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        file.remove();
-        return false;
-    }
-
-    QImageWriter writer(&file, "PNG");
-    writer.setQuality(75);
-    QImage tagged = image;
-    tagged.setColorSpace(QColorSpace::SRgb);
-    if (!writer.write(tagged)) {
-        file.remove();
-        return false;
-    }
-    return true;
-}
 
 static QString uniqueOutputPath(const QDir& dir, const QString& rawFilename) {
     QFileInfo info(QFileInfo(rawFilename).fileName());

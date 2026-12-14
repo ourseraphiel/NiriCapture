@@ -1,4 +1,5 @@
 #include "ui/clipboard_utils.hpp"
+#include "ui/capture_output.hpp"
 #include "shared/process_environment.hpp"
 #include "shared/ocr_result.hpp"
 #include "shared/trusted_path.hpp"
@@ -6,6 +7,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QColor>
+#include <QColorSpace>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -27,6 +29,9 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <functional>
 #include <utility>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -338,37 +343,143 @@ QByteArray pngBytes(const QImage& image) {
     return bytes;
 }
 
-bool writePrivateFile(const QString& path, const QByteArray& bytes) {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
-        return false;
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        file.remove();
-        return false;
-    }
-    if (file.write(bytes) != bytes.size()) {
-        file.remove();
-        return false;
-    }
-    return true;
+enum class AtomicWriteResult { Published, Collision, Failed };
+
+void fsyncDirectoryBestEffort(const QString& directory) {
+    const int descriptor = ::open(directory.toUtf8().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (descriptor < 0)
+        return;
+    int result = 0;
+    do {
+        result = ::fsync(descriptor);
+    } while (result != 0 && errno == EINTR);
+    ::close(descriptor);
 }
 
-bool savePng(const QImage& image, const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
-        return false;
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        file.remove();
-        return false;
+// Writes content to a hidden temp file in the target directory (0600, checked
+// write/flush/fsync/close), then publishes it with link() so an existing
+// target is never overwritten. Filesystems without hard links fall back to
+// an exclusive-create copy, which also never overwrites. The temp file is
+// removed on every path; the directory is fsynced best-effort after publish
+// so the new entry is durable (some filesystems reject dir fsync).
+AtomicWriteResult writeFileAtomically(const QString& path, const std::function<bool(QFile&)>& writeContent) {
+    const QFileInfo targetInfo(path);
+    const QString directory = targetInfo.absolutePath();
+    const QString fileName = targetInfo.fileName();
+    if (directory.isEmpty() || fileName.isEmpty())
+        return AtomicWriteResult::Failed;
+
+    QByteArray tempTemplate = QFile::encodeName(directory + QStringLiteral("/.") + fileName + QStringLiteral(".tmpXXXXXX"));
+    const int tempFd = ::mkstemp(tempTemplate.data());
+    if (tempFd < 0)
+        return AtomicWriteResult::Failed;
+    const QString tempPath = QFile::decodeName(tempTemplate);
+    const auto removeTemp = [&] { ::unlink(tempPath.toUtf8().constData()); };
+
+    QFile file;
+    if (!file.open(tempFd, QIODevice::WriteOnly) || ::fchmod(file.handle(), 0600) != 0) {
+        if (file.isOpen())
+            file.close();
+        else
+            ::close(tempFd);
+        removeTemp();
+        return AtomicWriteResult::Failed;
+    }
+    if (!writeContent(file) || !file.flush()) {
+        file.close();
+        removeTemp();
+        return AtomicWriteResult::Failed;
+    }
+    int fsyncResult = 0;
+    do {
+        fsyncResult = ::fsync(file.handle());
+    } while (fsyncResult != 0 && errno == EINTR);
+    // QFile::close() returns void in Qt 6, so check ::close() on a dup'd fd.
+    const int closeFd = ::dup(file.handle());
+    file.close();
+    if (fsyncResult != 0 || closeFd < 0 || ::close(closeFd) != 0) {
+        removeTemp();
+        return AtomicWriteResult::Failed;
     }
 
-    QImageWriter writer(&file, "PNG");
-    writer.setQuality(75);
-    if (!writer.write(image)) {
-        file.remove();
-        return false;
+    const QByteArray targetPath = QFile::encodeName(path);
+    if (::link(tempPath.toUtf8().constData(), targetPath.constData()) == 0) {
+        removeTemp();
+        fsyncDirectoryBestEffort(directory);
+        return AtomicWriteResult::Published;
     }
-    return true;
+    const int linkError = errno;
+    if (linkError == EEXIST) {
+        removeTemp();
+        return AtomicWriteResult::Collision;
+    }
+    if (linkError != EPERM && linkError != EOPNOTSUPP && linkError != EXDEV && linkError != EMLINK) {
+        removeTemp();
+
+        return AtomicWriteResult::Failed;
+    }
+
+    // Fallback for filesystems without hard links: exclusive-create the
+    // target and stream-copy; on any failure remove the target we created.
+    const int targetFd = ::open(targetPath.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (targetFd < 0) {
+        removeTemp();
+        return errno == EEXIST ? AtomicWriteResult::Collision : AtomicWriteResult::Failed;
+    }
+    bool copied = true;
+    {
+        const int sourceFd = ::open(tempPath.toUtf8().constData(), O_RDONLY | O_CLOEXEC);
+        if (sourceFd < 0) {
+            copied = false;
+        } else {
+            char buffer[65536];
+            ssize_t count = 0;
+            while (copied && (count = ::read(sourceFd, buffer, sizeof(buffer))) > 0) {
+                ssize_t written = 0;
+                while (written < count) {
+                    const ssize_t result = ::write(targetFd, buffer + written, static_cast<size_t>(count - written));
+                    if (result <= 0) {
+                        copied = false;
+                        break;
+                    }
+                    written += result;
+                }
+            }
+            if (count < 0)
+                copied = false;
+            ::close(sourceFd);
+        }
+    }
+    if (copied) {
+        int result = 0;
+        do {
+            result = ::fsync(targetFd);
+        } while (result != 0 && errno == EINTR);
+        copied = result == 0;
+    }
+    if (::close(targetFd) != 0)
+        copied = false;
+    removeTemp();
+    if (!copied) {
+        ::unlink(targetPath.constData());
+        return AtomicWriteResult::Failed;
+    }
+    fsyncDirectoryBestEffort(directory);
+    return AtomicWriteResult::Published;
+}
+
+bool writePrivateFile(const QString& path, const QByteArray& bytes) {
+    return writeFileAtomically(path,
+                               [&bytes](QFile& file) {
+                                   qsizetype offset = 0;
+                                   while (offset < bytes.size()) {
+                                       const qint64 written = file.write(bytes.constData() + offset, bytes.size() - offset);
+                                       if (written <= 0)
+                                           return false;
+                                       offset += written;
+                                   }
+                                   return true;
+                               }) == AtomicWriteResult::Published;
 }
 
 bool copyImageToQtClipboard(const QImage& image) {
@@ -493,10 +604,45 @@ bool isPrivateRuntimeFile(const QString& path, qint64 maxSize) {
     return privateRuntimeFileExists(path, maxSize);
 }
 
+namespace {
+// Screenshots are tagged sRGB before writing (historical capture_output
+// behavior); private clipboard/OCR PNGs are written untagged (historical
+// clipboard_utils behavior) so their pixels survive a save/load round trip.
+PngSaveResult savePngTagged(const QImage& image, const QString& path, bool tagSRgb) {
+    const AtomicWriteResult result = writeFileAtomically(
+        path,
+        [&image, tagSRgb](QFile& file) {
+            QImageWriter writer(&file, "PNG");
+            writer.setQuality(75);
+            QImage tagged = image;
+            if (tagSRgb)
+                tagged.setColorSpace(QColorSpace::SRgb);
+            return writer.write(tagged);
+        });
+    switch (result) {
+    case AtomicWriteResult::Published:
+        return PngSaveResult::Saved;
+    case AtomicWriteResult::Collision:
+        return PngSaveResult::Collision;
+    case AtomicWriteResult::Failed:
+        return PngSaveResult::Failed;
+    }
+    return PngSaveResult::Failed;
+}
+} // namespace
+
+PngSaveResult savePngResult(const QImage& image, const QString& path) {
+    return savePngTagged(image, path, true);
+}
+
+bool savePng(const QImage& image, const QString& path) {
+    return savePngResult(image, path) == PngSaveResult::Saved;
+}
+
 bool savePrivatePng(const QImage& image, const QString& path) {
     if (image.isNull() || path.isEmpty())
         return false;
-    return savePng(image, path);
+    return savePngTagged(image, path, false) == PngSaveResult::Saved;
 }
 
 ClipboardSnapshotData captureClipboardSnapshotData() {
@@ -609,7 +755,7 @@ bool saveClipboardSnapshotDataToPath(const ClipboardSnapshotData& snapshot, cons
         if (!imageWithinLimit(snapshot.image, kMaxClipboardImageBytes))
             return false;
         imagePath = runtimeFile("clipboard-image", ".png");
-        if (savePng(snapshot.image, imagePath) && savedFileWithinLimit(imagePath, kMaxClipboardImageBytes)) {
+        if (savePrivatePng(snapshot.image, imagePath) && savedFileWithinLimit(imagePath, kMaxClipboardImageBytes)) {
             root.insert("image", imagePath);
             root.insert("empty", false);
             wroteContent = true;
