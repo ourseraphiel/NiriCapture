@@ -262,7 +262,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F08 — Planned save path can lose the capture to a same-name collision instead of retrying
 
 - **Severity:** Medium
-- **Status:** Confirmed
+- **Status:** Confirmed — **race reproduced live 2026-12-14, fixed in `e0a0abb`** (see addenda)
 - **Location:** `src/ui/capture_output.cpp:32-49, 67-74, 99-102, 105-120`
 - **Problem:** `uniqueOutputPath()` *checks* for existence, but the file is created
   later with `NewOnly`. Anything that creates that predictable timestamped name in
@@ -274,11 +274,33 @@ from the code as written) or **Potential** (requires a stated precondition).
   abort-without-retry at `:67-74`; same plan-then-write shape in `CaptureSave::save()` (`:112-113`).
 - **Suggested fix:** Retry `uniqueOutputPath`-style selection inside the save loop
   when `NewOnly` fails with `EEXIST` (a few attempts), and check/report `mkpath` errors.
+- **Addendum — live reproduction (2026-12-14, test config via `NIRICAPTURE_CONFIG`):**
+  - *Collision existing at planning time* is handled: pre-created `collide.png`
+    kept its contents; the capture saved as `collide-1.png` (601×401, exit 0).
+  - *Race between planning and writing* reproduced deterministically with an
+    inotify watcher that creates the planned target name the moment the
+    thumbnail-preview appears (after planning, before the worker opens the file):
+    racer file survived byte-for-byte, **no `collide-1.png` was created — the
+    capture was lost** (not overwritten, not retried). The user sees the restored
+    overlay with "Could not save the image. Check the output directory and try
+    again." and can only recover by pressing Capture again (which replans).
+    Evidence: `~/niricapture-evidence/ph1-collision-race*.png/.txt`.
+- **Addendum — fix (2026-12-14, `e0a0abb`):** `writeCaptureOutput` retries the next
+  `-N` suffix (bounded, 100 attempts) when publishing reports a collision, keeping
+  existing suffix/timestamp planning; the overlay completion check now treats a
+  retried save as success. Verified live: the Phase-1 inotify race now saves
+  `collide-1.png` (601×401, launcher exit 0) with the racer file byte-identical;
+  unit test covers `-1`/`-2` retries with no temp leftovers. **Residual:** the
+  result thumbnail is launched before the save with the *planned* target path, so
+  after a mid-save collision retry its Delete/Open target still names the planned
+  path (potentially the racing file). Normal (no-race) thumbnail/clipboard/
+  notification flows verified live.
 
 ### F09 — Output writes are non-atomic and close/flush errors are discarded
 
 - **Severity:** Medium
-- **Status:** Confirmed
+- **Status:** Confirmed — **partial file on mid-write kill reproduced live 2026-12-14,
+  fixed in `3b6218b`**; close-time ENOSPC remains Potential (see addenda)
 - **Location:** `src/ui/capture_output.cpp:12-29`; `src/ui/clipboard_utils.cpp:341-372`
 - **Problem:** Both PNG writers write directly to the final path (no temp-file +
   rename) and return success without checking the `QFile` close/flush result.
@@ -290,6 +312,44 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Write to a temp file in the same directory, check close, then
   `rename()` into place (keeping the `NewOnly` uniqueness via `link()`+`unlink()`
   if collision-safety must be preserved); treat close failure as save failure.
+- **Addendum — live reproduction (2026-12-14):**
+  - *Code (Q1):* both `savePng` copies (`src/ui/capture_output.cpp:12-29`,
+    `src/ui/clipboard_utils.cpp:356-372`) and `writePrivateFile` (`:341-354`) open
+    the final path `WriteOnly|NewOnly` 0600, check `setPermissions` and
+    `writer.write()`/`file.write()`, remove on those failures, then `return true`
+    with **no `flush()`/`close()` check** (destructor close result discarded),
+    no temp file, no rename, no fsync.
+  - *Crash/kill mid-encode:* reproduced — an inotify watcher SIGKILLed the UI the
+    instant the target file was created; a **0-byte `collide.png` remained at the
+    final visible path** (launcher reported UI exit 137). QImageWriter buffering
+    meant zero bytes had flushed, but with a larger/slower encode a non-zero
+    truncated PNG is equally possible; either way no cleanup runs on kill.
+  - *Clean write failures leave nothing:* `save_dir=/dev/full` (open fails
+    ENOTDIR) and a 290-char filename template (open fails ENAMETOOLONG) both
+    showed the same generic error with an empty output dir. An `RLIMIT_FSIZE`
+    write failure inside the UI also left nothing (write error → `remove()` path;
+    UI later died by SIGXFSZ, exit 153) — clean-failure cleanup works.
+  - *Full-disk ENOSPC mid-write / close-time writeback errors:* **Potential** —
+    not safely simulatable here (would need a filled filesystem or mount
+    privileges); in code the unchecked close means a delayed-allocation failure
+    at close would be reported as success.
+- **Addendum — fix (2026-12-14, `3b6218b`):** All PNG/private writes go through one
+  shared atomic writer (`writeFileAtomically` in `src/ui/clipboard_utils.cpp`):
+  hidden temp in the target directory (`.<name>.tmpXXXXXX`, mkstemp 0600), checked
+  write/flush/fsync/close (`::close` on a dup'd fd since `QFile::close` returns
+  void), publish via `link()` (existing target never overwritten), temp unlinked,
+  directory fsynced best-effort. Filesystems without hard links
+  (EPERM/EOPNOTSUPP/EXDEV/EMLINK) fall back to exclusive-create + checked copy +
+  fsync (never overwrites; created target removed on failure). The two duplicate
+  `savePng` copies are merged; screenshots keep sRGB tagging, private clipboard/
+  OCR PNGs stay untagged (pixel round-trip preserved — caught by
+  `ocrWorkerRefinesBeforeSelection` during development). Verified live: normal
+  save 0600 with no temp leftovers; mid-encode SIGKILL now leaves **no file at the
+  final path** (only the hidden temp orphan, cleaned manually in the test);
+  read-only directory fails cleanly with an empty listing. Unit tests assert
+  pixel-identical round-trip, permissions, and no-temp-leftover on
+  success/collision/read-only paths. ENOSPC-at-close remains Potential (fsync
+  now surfaces most delayed-allocation errors before publish).
 
 ### F10 — Clipboard snapshot-restore loses the user's original clipboard on two fallback paths
 
@@ -674,6 +734,10 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** no length check at `capture_output.cpp:101-102`; sanitize/clamp at `config.cpp:287-361`.
 - **Suggested fix:** Truncate the final component to ≤255 bytes (preserving the
   extension and uniqueness suffix) before opening.
+- **Addendum (2026-12-14):** Reproduced live with a 294-byte filename template:
+  generic "Could not save the image…" error, nothing written, Escape exits 0.
+  **Not fixed** by the F08/F09 commits (length truncation left as-is); generic
+  error text also does not distinguish ENAMETOOLONG/ENOTDIR/permission causes.
 
 ### F34 — Pre-existing test failures are environment-fragile assertions
 
