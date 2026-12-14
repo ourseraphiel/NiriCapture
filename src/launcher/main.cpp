@@ -264,13 +264,23 @@ bool captureFrame(Globals& globals, wl_output* output, FrameState& state, std::s
     }
     zwlr_screencopy_frame_v1_add_listener(state.frame, &kFrameListener, &state);
 
+    // Cumulative deadline (audit F04): the 5 s budget bounds the whole
+    // screencopy wait, not each poll, so compositor events cannot extend it.
+    const auto captureDeadline = std::chrono::steady_clock::now() +
+                                 std::chrono::milliseconds(kCaptureTimeoutMs);
     while (!state.ready && !state.failed && state.error.empty()) {
         if (wl_display_flush(globals.display) < 0 && errno != EAGAIN) {
             error = std::string("wl_display_flush: ") + std::strerror(errno);
             break;
         }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            captureDeadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0) {
+            error = "screencopy timed out";
+            break;
+        }
         pollfd descriptor {wl_display_get_fd(globals.display), POLLIN, 0};
-        const int result = poll(&descriptor, 1, kCaptureTimeoutMs);
+        const int result = poll(&descriptor, 1, static_cast<int>(remaining.count()));
         if (result == 0) {
             error = "screencopy timed out";
             break;
