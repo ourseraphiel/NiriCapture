@@ -287,6 +287,33 @@ int main(int argc, char** argv) {
         assert(QDir(atomicDir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot) ==
                QStringList{QStringLiteral("atomic.png")});
     }
+    // Collision between planning and writing (audit F08): writeCaptureOutput
+    // retries the next suffix instead of losing the capture or overwriting.
+    {
+        QTemporaryDir collisionDir;
+        assert(collisionDir.isValid());
+        const QString target = collisionDir.filePath(QStringLiteral("collide.png"));
+        QFile existing(target);
+        assert(existing.open(QIODevice::WriteOnly));
+        assert(existing.write("ORIGINAL") == 8);
+        existing.close();
+        CaptureDefaults collisionDefaults;
+        collisionDefaults.save = true;
+        collisionDefaults.clipboard = false;
+        collisionDefaults.showThumbnail = false;
+        auto collisionResult = writeCaptureOutput(image, collisionDefaults, {}, target, {});
+        assert(collisionResult.saveError.isEmpty());
+        assert(collisionResult.savedPath == collisionDir.filePath(QStringLiteral("collide-1.png")));
+        QFile existingAfter(target);
+        assert(existingAfter.open(QIODevice::ReadOnly) && existingAfter.readAll() == QByteArrayLiteral("ORIGINAL"));
+        assert(QImage(collisionResult.savedPath).convertToFormat(QImage::Format_RGBA8888) == image);
+        assert(QDir(collisionDir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot) ==
+               QStringList{QStringLiteral("collide-1.png"), QStringLiteral("collide.png")});
+        // A second collision in a row advances to the next suffix.
+        auto secondResult = writeCaptureOutput(image, collisionDefaults, {}, target, {});
+        assert(secondResult.saveError.isEmpty());
+        assert(secondResult.savedPath == collisionDir.filePath(QStringLiteral("collide-2.png")));
+    }
     // Read-only directory: clean failure, no partial or temp file left behind.
     {
         QTemporaryDir readOnlyDir;

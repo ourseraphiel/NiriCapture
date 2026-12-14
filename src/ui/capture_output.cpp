@@ -43,9 +43,25 @@ CaptureOutputResult writeCaptureOutput(const QImage& image,
     }
 
     if (!outputPath.isEmpty()) {
-        if (savePng(image, outputPath)) {
-            result.savedPath = outputPath;
-        } else {
+        // Planned-path collisions are avoided at planning time; a file created
+        // between planning and publishing (audit F08) retries the next suffix
+        // instead of losing the capture. Bounded at 100 attempts.
+        for (int attempt = 0; attempt <= 100 && result.savedPath.isEmpty(); ++attempt) {
+            QString candidate = outputPath;
+            if (attempt > 0) {
+                const QFileInfo info(outputPath);
+                const QString suffix = info.suffix().isEmpty() ? QStringLiteral("png") : info.suffix();
+                candidate = info.absolutePath() + QLatin1Char('/') +
+                            QStringLiteral("%1-%2.%3").arg(info.completeBaseName()).arg(attempt).arg(suffix);
+            }
+            const PngSaveResult saveResult = savePngResult(image, candidate);
+            if (saveResult == PngSaveResult::Saved) {
+                result.savedPath = candidate;
+            } else if (saveResult == PngSaveResult::Failed) {
+                break;
+            }
+        }
+        if (result.savedPath.isEmpty()) {
             if (result.saveError.isEmpty())
                 result.saveError = QStringLiteral("Could not save the image. Check the output directory and try again.");
             return result;

@@ -2422,7 +2422,7 @@ void CaptureOverlay::saveImage(const QImage& image,
                 if (!copied)
                     hyprcapture::ui::copyImageToClipboard(image);
             }
-            if ((defaults.save && result->savedPath != outputPath) || !result->saveError.isEmpty()) {
+            if ((defaults.save && result->savedPath.isEmpty()) || !result->saveError.isEmpty()) {
                 overlay->m_finishing = false;
                 // The fade-out started before this save may still be running (or
                 // may have hidden the overlay). Undo it so the failure is visible
