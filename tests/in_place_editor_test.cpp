@@ -1080,6 +1080,44 @@ class InPlaceEditorTest final : public QObject {
         QTest::qWait(30);
     }
 
+    void failedSaveRestoresOverlayAfterFade() {
+        // Non-edited path: the fade-out starts before the save. A failed save
+        // must restore a visible overlay at full opacity (and re-arm cancel),
+        // not leave it hidden/invisible with the process trapped.
+        QTemporaryDir output;
+        QVERIFY(output.isValid());
+        const QString blockerPath = output.filePath(QStringLiteral("not-a-directory"));
+        QFile blocker(blockerPath);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        QCOMPARE(blocker.write("existing-file"), qint64(13));
+        blocker.close();
+        hyprcapture::CaptureDefaults defaults;
+        defaults.mode = hyprcapture::CaptureMode::Region;
+        defaults.inPlaceEditToolbar = false;
+        defaults.save = true;
+        defaults.clipboard = false;
+        defaults.showThumbnail = false;
+        defaults.screenshotNotification = false;
+        defaults.saveDir = blockerPath.toStdString();
+        const QString json = sessionJson(defaults, false);
+        QVERIFY(!json.isEmpty());
+        CaptureOverlay overlay(defaults, false, json);
+        overlay.show();
+        QTest::qWait(30);
+        selectRegion(overlay, QPoint(100, 100), QPoint(299, 219));
+        const QString expectedError = hyprcapture::ui::uiText("Could not save the image. Check the output directory and try again.");
+        const auto saveFailureShown = [&] {
+            for (auto* label : overlay.findChildren<QLabel*>())
+                if (label->isVisible() && label->toolTip() == expectedError)
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(overlay.isVisible() && overlay.property("overlayOpacity").toDouble() == 1.0 && saveFailureShown(), 5000);
+        // Drain the finished worker's deleteLater event before destroying its
+        // callback receiver, mirroring failedSavePreservesEditorAndAnnotations.
+        QTest::qWait(30);
+    }
+
     void confirmationRespectsDisabledSave_data() {
         QTest::addColumn<bool>("clipboard");
         QTest::newRow("copy-only") << true;

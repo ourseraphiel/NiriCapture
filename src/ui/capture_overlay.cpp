@@ -2431,6 +2431,16 @@ void CaptureOverlay::saveImage(const QImage& image,
             }
             if ((defaults.save && result->savedPath != outputPath) || !result->saveError.isEmpty()) {
                 overlay->m_finishing = false;
+                // The fade-out started before this save may still be running (or
+                // may have hidden the overlay). Undo it so the failure is visible
+                // and Escape/Cancel can still quit instead of trapping the user.
+                if (overlay->m_fadeAnimation) {
+                    overlay->m_fadeAnimation->stop();
+                    overlay->m_fadeAnimation->deleteLater();
+                    overlay->m_fadeAnimation = nullptr;
+                }
+                overlay->m_fadeOutStarted = false;
+                overlay->setOverlayOpacity(1.0);
                 if (!edited) overlay->m_perMonitorGeometry = {};
                 if (overlay->m_editor) overlay->m_editor->setEnabled(true);
                 if (overlay->m_toolbar) overlay->m_toolbar->setEnabled(true);
