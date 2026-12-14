@@ -32,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -1058,6 +1059,114 @@ void cleanupSession(const std::string& root, const std::string& directory, const
         rmdir(root.c_str());
 }
 
+// Signal forwarding for the UI wait (audit F03). The handler only writes the
+// signal number to a self-pipe (async-signal-safe); all kill/wait logic runs
+// in waitForUiProcess() in the main flow.
+int g_uiSignalPipeWrite = -1;
+
+void forwardUiSignal(int signo) {
+    if (g_uiSignalPipeWrite >= 0) {
+        const unsigned char byte = static_cast<unsigned char>(signo);
+        const ssize_t ignored = write(g_uiSignalPipeWrite, &byte, 1);
+        (void) ignored;
+    }
+}
+
+bool installUiSignalHandlers(int pipeFds[2]) {
+    pipeFds[0] = pipeFds[1] = -1;
+    if (pipe2(pipeFds, O_CLOEXEC | O_NONBLOCK) != 0)
+        return false;
+    g_uiSignalPipeWrite = pipeFds[1];
+    struct sigaction action {};
+    action.sa_handler = forwardUiSignal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    for (const int signo : {SIGTERM, SIGINT, SIGHUP})
+        sigaction(signo, &action, nullptr);
+    return true;
+}
+
+enum class UiWaitOutcome { Exited, Signaled, TimedOut, Error };
+
+// Waits for the UI child, forwarding SIGTERM/SIGINT/SIGHUP received by the
+// launcher to the child and bounding the total wait. After a forwarded
+// signal or a timeout the child gets a 5 s grace period, then SIGKILL.
+UiWaitOutcome waitForUiProcess(pid_t child, int signalPipeRead, std::chrono::milliseconds timeout,
+                               int& status, int& receivedSignal) {
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + timeout;
+    constexpr auto kGrace = milliseconds(5000);
+    enum class Phase { Waiting, Forwarded, Killed };
+    Phase phase = Phase::Waiting;
+    auto graceDeadline = steady_clock::now();
+    bool timedOut = false;
+    status = 0;
+    receivedSignal = 0;
+    for (;;) {
+        int childStatus = 0;
+        const pid_t waited = waitpid(child, &childStatus, WNOHANG);
+        if (waited == child) {
+            status = childStatus;
+            if (phase == Phase::Waiting)
+                return UiWaitOutcome::Exited;
+            return timedOut ? UiWaitOutcome::TimedOut : UiWaitOutcome::Signaled;
+        }
+        if (waited < 0 && errno != EINTR)
+            return UiWaitOutcome::Error;
+
+        if (phase == Phase::Waiting) {
+            if (signalPipeRead >= 0) {
+                pollfd descriptor {signalPipeRead, POLLIN, 0};
+                if (poll(&descriptor, 1, 0) > 0 && (descriptor.revents & POLLIN) != 0) {
+                    unsigned char byte = 0;
+                    if (read(signalPipeRead, &byte, 1) == 1 && byte != 0)
+                        receivedSignal = byte;
+                }
+            }
+            if (receivedSignal != 0) {
+                kill(child, receivedSignal);
+                phase = Phase::Forwarded;
+                graceDeadline = steady_clock::now() + kGrace;
+            } else if (steady_clock::now() >= deadline) {
+                timedOut = true;
+                receivedSignal = SIGTERM;
+                kill(child, SIGTERM);
+                phase = Phase::Forwarded;
+                graceDeadline = steady_clock::now() + kGrace;
+            }
+        } else if (phase == Phase::Forwarded && steady_clock::now() >= graceDeadline) {
+            kill(child, SIGKILL);
+            phase = Phase::Killed;
+        }
+
+        if (signalPipeRead >= 0) {
+            pollfd descriptor {signalPipeRead, POLLIN, 0};
+            poll(&descriptor, 1, 100);
+        } else {
+            poll(nullptr, 0, 100);
+        }
+    }
+}
+
+std::chrono::milliseconds uiWaitTimeoutFromEnv() {
+    // Default 10 minutes: the UI is interactive (a user may study the
+    // selection or annotate for a while), so the bound must be generous,
+    // but finite so a wedged UI cannot hold the session forever.
+    constexpr long long kDefaultMs = 10 * 60 * 1000;
+    const char* value = std::getenv("NIRICAPTURE_UI_WAIT_TIMEOUT_MS");
+    if (!value || !*value)
+        return std::chrono::milliseconds(kDefaultMs);
+    long long parsed = 0;
+    const auto* const end = value + std::strlen(value);
+    const auto result = std::from_chars(value, end, parsed);
+    if (result.ec != std::errc{} || result.ptr != end || parsed <= 0) {
+        std::fprintf(stderr, "niricapture-launch: NIRICAPTURE_UI_WAIT_TIMEOUT_MS=%s is not a positive integer; using %lld ms\n",
+                     value, kDefaultMs);
+        return std::chrono::milliseconds(kDefaultMs);
+    }
+    return std::chrono::milliseconds(parsed);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1234,29 +1343,60 @@ int main(int argc, char** argv) {
     argumentPointers.push_back(nullptr);
 
     std::fprintf(stderr, "niricapture-launch: starting %s\n", uiPath.c_str());
-    pid_t child = -1;
-    const int spawnResult = posix_spawnp(&child, uiPath.c_str(), nullptr, nullptr, argumentPointers.data(), environ);
-    if (spawnResult != 0) {
-        std::fprintf(stderr, "niricapture-launch: could not start %s: %s\n", uiPath.c_str(), std::strerror(spawnResult));
+    int signalPipeFds[2] {-1, -1};
+    if (!installUiSignalHandlers(signalPipeFds))
+        std::fprintf(stderr, "niricapture-launch: warning: could not install signal handlers; forwarding unavailable\n");
+    const pid_t child = fork();
+    if (child < 0) {
+        std::fprintf(stderr, "niricapture-launch: could not start %s: %s\n", uiPath.c_str(), std::strerror(errno));
         cleanupSession(root, directory, {artifactPath, sessionPath});
         return 1;
     }
+    if (child == 0) {
+        // Die with the launcher even if it is SIGKILLed (audit F03); if the
+        // launcher already died between fork and prctl, exit immediately.
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() == 1)
+            _exit(127);
+        execvp(argumentPointers[0], argumentPointers.data());
+        _exit(127);
+    }
 
+    const auto finishSessionFiles = [&] {
+        if (options.keep) {
+            std::fprintf(stderr, "niricapture-launch: keeping %s\n", directory.c_str());
+        } else {
+            cleanupSession(root, directory, {artifactPath, sessionPath});
+        }
+    };
+    const auto uiWaitTimeout = uiWaitTimeoutFromEnv();
     int status = 0;
-    while (waitpid(child, &status, 0) < 0) {
-        if (errno == EINTR)
-            continue;
+    int receivedSignal = 0;
+    const UiWaitOutcome outcome = waitForUiProcess(child, signalPipeFds[0], uiWaitTimeout, status, receivedSignal);
+    if (signalPipeFds[0] >= 0)
+        close(signalPipeFds[0]);
+    if (signalPipeFds[1] >= 0)
+        close(signalPipeFds[1]);
+    g_uiSignalPipeWrite = -1;
+    if (outcome == UiWaitOutcome::Error) {
         std::fprintf(stderr, "niricapture-launch: waitpid: %s\n", std::strerror(errno));
-        cleanupSession(root, directory, {artifactPath, sessionPath});
+        finishSessionFiles();
+        return 1;
+    }
+    if (outcome == UiWaitOutcome::Signaled) {
+        std::fprintf(stderr, "niricapture-launch: received signal %d; UI terminated\n", receivedSignal);
+        finishSessionFiles();
+        return 128 + receivedSignal;
+    }
+    if (outcome == UiWaitOutcome::TimedOut) {
+        std::fprintf(stderr, "niricapture-launch: UI did not exit within %lld ms; terminated\n",
+                     static_cast<long long>(uiWaitTimeout.count()));
+        finishSessionFiles();
         return 1;
     }
     const int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     std::fprintf(stderr, "niricapture-launch: UI exited with %d\n", exitCode);
 
-    if (options.keep) {
-        std::fprintf(stderr, "niricapture-launch: keeping %s\n", directory.c_str());
-    } else {
-        cleanupSession(root, directory, {artifactPath, sessionPath});
-    }
+    finishSessionFiles();
     return exitCode == 0 ? 0 : 1;
 }
