@@ -132,8 +132,8 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F03 — Launcher has no signal handling and no timeout waiting for the UI
 
 - **Severity:** Medium
-- **Status:** Confirmed (absence); orphaning impact Potential
-- **Location:** `src/launcher/main.cpp:1245-1261`
+- **Status:** Confirmed — **reproduced live 2026-12-14, fixed in `fdfcfa7`** (see addenda)
+- **Location:** was `src/launcher/main.cpp:1245-1261`; now `waitForUiProcess`/`installUiSignalHandlers` at `:1074-1160`, spawn/wait wiring at `:1355-1410`
 - **Problem:** The launcher installs no `SIGINT`/`SIGTERM` handler and does not
   forward termination to the UI child. If only the launcher is terminated (e.g.
   `timeout`, `systemctl --user stop`, a stray `kill`), it dies without
@@ -145,11 +145,45 @@ from the code as written) or **Potential** (requires a stated precondition).
   no deadline and no forwarding logic; cleanup runs only after normal child exit (`:1259`).
 - **Suggested fix:** Install a handler (or `signalfd`) that forwards SIGTERM/SIGINT to
   the child process group, waits briefly, then cleans up. Optionally bound the wait.
+- **Addendum — live reproduction (2026-12-14, real niri session, `timeout`-wrapped
+  launches, overlay up in region mode):**
+  - *SIGTERM to launcher only:* launcher dies; UI survives reparented to the user
+    systemd instance (ppid 919) with the overlay surface still mapped and
+    `Keyboard interactivity: exclusive` (`niri msg layers`); had to be killed
+    manually. The per-session capture directory was *not* left behind in this
+    scenario — the UI deletes `frame.rgba`/`session.json` at load
+    (`src/ui/capture_overlay.cpp:740`, `src/ui/main.cpp:435-436`) — but the shared
+    runtime root and thumbnail-preview PNGs remain (by design).
+  - *SIGINT to launcher only:* with default disposition restored (as in a terminal
+    foreground launch), same orphaning. As inherited from a non-interactive shell
+    background job, SIGINT is instead *ignored* entirely (launcher cannot be
+    Ctrl-C'd) — also undesirable.
+  - *SIGHUP to launcher only:* same orphaning. *Process-group SIGHUP* (setsid
+    approximation of terminal close): both launcher and UI die (UI takes the
+    default HUP action), no orphan, layers empty; a real terminal close also
+    revokes the controlling tty, which was not simulated.
+  - *Hung UI:* `SIGSTOP` on the UI leaves the launcher blocked in `wait4`
+    (`/proc/<pid>/wchan`, `ps` STAT `S<`) indefinitely — observed 12 s with the
+    overlay still mapped; the wait at `:1246` has no deadline. `SIGCONT` + Escape
+    afterwards exited cleanly (code 0).
+- **Addendum — fix (2026-12-14, `fdfcfa7`):** Self-pipe handlers forward
+  SIGTERM/SIGINT/SIGHUP to the UI child (5 s grace, then SIGKILL), cleanup runs,
+  launcher exits 128+signo. The UI child is fork/exec'd with
+  `PR_SET_PDEATHSIG` (SIGTERM) + reparent check, so it dies even on launcher
+  SIGKILL. The UI wait is bounded at 10 min by default (generous for an
+  interactive UI; override `NIRICAPTURE_UI_WAIT_TIMEOUT_MS`, documented in
+  `examples/config.ini`), then SIGTERM/grace/SIGKILL and exit 1. Verified live:
+  TERM→143, INT→130, HUP→129, KILL→137 (PDEATHSIG), no orphan UI, layers empty;
+  SIGSTOPped UI with 2000 ms env deadline ended launcher in 6823 ms (≈2000+5000
+  grace); normal drag-save/Escape flows unchanged (exit 0). New
+  `launcher-signals` ctest integration test covers all five cases with a fake
+  UI (fails against the pre-fix launcher).
 
 ### F04 — Screencopy timeout is per-poll, not an overall deadline
 
 - **Severity:** Medium
-- **Status:** Confirmed
+- **Status:** Confirmed logic; **behavior Potential** (not reproduced — needs a
+  compositor that keeps sending non-terminal events; **fixed in `6b56557`**)
 - **Location:** `src/launcher/main.cpp:266-287` (`kCaptureTimeoutMs = 5000`, `:46`)
 - **Problem:** Each loop iteration polls for another 5 s. Any dispatched event — or
   `EINTR` — resets the budget. A compositor that keeps sending events which are
@@ -159,6 +193,19 @@ from the code as written) or **Potential** (requires a stated precondition).
   with no cumulative `steady_clock` deadline (`:266-287`).
 - **Suggested fix:** Compute a single deadline before the loop and pass the remaining
   time to each `poll()`.
+- **Addendum (2026-12-14):** Re-verified in code at `src/launcher/main.cpp:46,266-287`:
+  `poll(..., kCaptureTimeoutMs)` (5000 ms) per iteration at `:272`, `EINTR` continues
+  the loop (`:278-279`), any successful dispatch loops back to a fresh poll. No
+  `steady_clock` deadline exists in `captureFrame` (the only one in the file is the
+  notification wait at `:709`). Not reproduced live: niri completes screencopy
+  promptly, and safely simulating an event-spamming compositor in the real session
+  was judged out of scope. Remains Potential as a behavior, Confirmed as code logic.
+- **Addendum — fix (2026-12-14, `6b56557`):** One `steady_clock` deadline for the
+  whole `captureFrame` wait (same 5 s budget, `src/launcher/main.cpp:269-277`);
+  each poll gets only the remaining time. Verified live: normal region captures
+  unchanged (3× 601×401 saves, exit 0, no timing change); ctest at baseline.
+  The event-spam scenario remains unreproduced (Potential), so this is a
+  logic-level fix without a behavioral regression test.
 
 ### F05 — `runProcess()` (`niri msg`) can hang forever, buffers unbounded output, mishandles `EINTR`
 
