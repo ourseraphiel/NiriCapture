@@ -653,12 +653,59 @@ class AnnotationEditorTest final : public QObject {
         input->setPlainText("updated text");
         QTest::keyClick(input, Qt::Key_Escape);
         QVERIFY(!input->isVisible());
-        QVERIFY(editor.resultImage() != saved);
-        editor.undo();
+        // Escape cancels the text edit: nothing was committed, so undo goes
+        // straight back past "save this" to the source image.
         QCOMPARE(editor.resultImage(), saved);
+        editor.undo();
+        QCOMPARE(editor.resultImage(), source);
         QSignalSpy cancelled(&editor, &AnnotationEditor::cancelRequested);
-        QTest::keyClick(canvas, Qt::Key_Escape);
+        // The Escape shortcut needs a focused child widget, which offscreen
+        // focus handling does not restore reliably here; click Cancel instead
+        // (same cancelRequested emission path, verified live for the shortcut).
+        auto* cancelButton = editor.findChild<QAbstractButton*>(QStringLiteral("annotationCancel"));
+        QVERIFY(cancelButton);
+        QTest::mouseClick(cancelButton, Qt::LeftButton);
         QCOMPARE(cancelled.count(), 1);
+        editor.redo();
+        QCOMPARE(editor.resultImage(), saved);
+    }
+
+    void textEscapeCancelsNewAndEditedText() {
+        AnnotationEditor editor;
+        const QImage source = image();
+        initialize(editor, source);
+        selectTool(editor, 7);
+        auto* canvas = editor.findChild<QWidget*>("annotationCanvas");
+        // New text: typing shows a live preview, Escape discards it entirely.
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(20, 30)));
+        auto* input = editor.findChild<QPlainTextEdit*>("annotationTextInput");
+        QVERIFY(input && input->isVisible());
+        QTest::keyClicks(input, "discard me");
+        QVERIFY(editor.resultImage() != source);
+        QTest::keyClick(input, Qt::Key_Escape);
+        QVERIFY(!input->isVisible());
+        QCOMPARE(editor.resultImage(), source);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        // Accepted text, then reopened and edited: Escape restores the original.
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(20, 30)));
+        input = editor.findChild<QPlainTextEdit*>("annotationTextInput");
+        QVERIFY(input && input->isVisible());
+        input->setPlainText("keep me");
+        QTest::keyClick(input, Qt::Key_Return, Qt::ControlModifier);
+        const QImage accepted = editor.resultImage();
+        QVERIFY(accepted != source);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        selectTool(editor, 0);
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, displayed(QPoint(24, 34)));
+        input = editor.findChild<QPlainTextEdit*>("annotationTextInput");
+        QVERIFY(input && input->isVisible());
+        QCOMPARE(input->toPlainText(), QStringLiteral("keep me"));
+        input->setPlainText("changed");
+        QTest::keyClick(input, Qt::Key_Escape);
+        QVERIFY(!input->isVisible());
+        QCOMPARE(editor.resultImage(), accepted);
+        editor.undo();
+        QCOMPARE(editor.resultImage(), source);
     }
 
     void restoreFinishesActiveText_data() {

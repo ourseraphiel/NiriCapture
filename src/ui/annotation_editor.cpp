@@ -895,7 +895,16 @@ class AnnotationCanvas final : public QWidget {
         if (tool == Tool::Text) {
             annotation.textFont = annotationFont(strokeWidth);
             if (requestText) requestText(annotation, imageTransform(), [this, index = -1](std::optional<Annotation> text, bool final) mutable {
-                if (!text) return;
+                if (!text) {
+                    // Cancelled while editing: drop the preview pushed while
+                    // typing and commit nothing.
+                    if (final && index >= 0 && index < static_cast<int>(m_annotations.size())) {
+                        m_annotations.erase(m_annotations.begin() + index);
+                        m_editingTextIndex = -1;
+                        notify();
+                    }
+                    return;
+                }
                 if (index < 0 && !text->text.trimmed().isEmpty()) {
                     index = static_cast<int>(m_annotations.size());
                     m_annotations.push_back(*text);
@@ -1027,6 +1036,9 @@ class AnnotationCanvas final : public QWidget {
                     if (text->text.trimmed().isEmpty()) commit({Edit::Kind::Remove, index, before, {}});
                     else commit({Edit::Kind::Replace, index, before, *text});
                 }
+            } else if (final && index < static_cast<int>(m_annotations.size())) {
+                // Cancelled: restore the annotation as it was before editing.
+                m_annotations[index] = before;
             }
             if (final) m_editingTextIndex = -1;
             notify();
@@ -2173,9 +2185,14 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
         m_impl->textControls = controls;
         m_impl->textFonts = fonts;
         m_impl->textPalette = textPalette;
-        m_impl->finishText = [this, panel, controls, fonts, textPalette, saveText](bool) {
+        m_impl->finishText = [this, panel, controls, fonts, textPalette, saveText, completeText](bool accept) {
             panel->geometryChanged = {};
-            saveText(true);
+            // Escape (accept=false) cancels: signal the canvas with no text so
+            // it drops the live preview / restores the original, committing nothing.
+            if (accept)
+                saveText(true);
+            else
+                (*completeText)(std::nullopt, true);
             controls->hide(); controls->deleteLater(); fonts->hide(); fonts->deleteLater();
             textPalette->hide(); textPalette->deleteLater();
             panel->hide(); panel->deleteLater(); m_impl->textPanel = nullptr;
