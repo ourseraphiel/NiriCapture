@@ -1070,6 +1070,15 @@ void CaptureOverlay::updateConfirmButtonVisibility() {
     if (!m_confirmButton)
         return;
 
+    // The editor provides its own confirm/cancel actions; the pill's Capture
+    // is dead while editing, so hide it exactly like the pill's Cancel.
+    if (m_editing) {
+        m_confirmButton->hide();
+        m_confirmButton->setFixedSize(0, 0);
+        m_confirmButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        return;
+    }
+
     m_confirmButton->setVisible(true);
     m_confirmButton->setFixedSize(36, 32);
     m_confirmButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
