@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
 
     const QString path = hyprcapture::ui::runtimeFile(QStringLiteral("security"), QStringLiteral(".png"));
     require(!path.isEmpty(), "runtime path is not empty");
-    require(path.contains(QStringLiteral("hyprcapture-%1").arg(QString::number(static_cast<qulonglong>(geteuid())))), "runtime path is per-user");
+    require(path.contains(QStringLiteral("niricapture-%1").arg(QString::number(static_cast<qulonglong>(geteuid())))), "runtime path is per-user");
 
     const QFileInfo info(path);
     require(modeFor(info.absolutePath()) == 0700, "runtime directory is 0700");

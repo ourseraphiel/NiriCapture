@@ -96,7 +96,7 @@ bool ensurePrivateDirectory(const QString& path) {
 }
 
 QString privateRuntimeRoot() {
-    const QString rootName = QStringLiteral("hyprcapture-%1").arg(QString::number(static_cast<qulonglong>(geteuid())));
+    const QString rootName = QStringLiteral("niricapture-%1").arg(QString::number(static_cast<qulonglong>(geteuid())));
     QStringList   bases;
     if (const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"); !runtime.isEmpty())
         bases.append(QFile::decodeName(runtime));

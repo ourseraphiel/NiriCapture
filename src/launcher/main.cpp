@@ -1266,7 +1266,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "niricapture-launch: XDG_RUNTIME_DIR is not set to an absolute path\n");
         return 1;
     }
-    const std::string root = base + "/hyprcapture-" + std::to_string(geteuid());
+    const std::string root = base + "/niricapture-" + std::to_string(geteuid());
     if (!ensurePrivateDirectory(root, error)) {
         std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
         return 1;

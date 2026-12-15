@@ -35,7 +35,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pin-launch-runtime-") as runtime_root:
         env = dict(os.environ, XDG_RUNTIME_DIR=runtime_root)
         env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
-        runtime = Path(runtime_root) / f"hyprcapture-{os.geteuid()}"
+        runtime = Path(runtime_root) / f"niricapture-{os.geteuid()}"
         runtime.mkdir(mode=0o700, exist_ok=True)
         assert runtime.is_dir() and runtime.stat().st_uid == os.geteuid()
         with tempfile.TemporaryDirectory(prefix="pin-launch-test-", dir=runtime) as temporary:
