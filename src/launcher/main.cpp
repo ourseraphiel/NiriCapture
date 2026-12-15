@@ -2,7 +2,7 @@
 //
 // Freezes the focused output with zwlr_screencopy_manager_v1, writes a
 // top-down RGBA8888 artifact and a session file for the Qt UI, then starts
-// hyprcapture-ui and waits for it. No daemon and no Hyprland dependency.
+// niricapture-ui and waits for it. No daemon and no Hyprland dependency.
 
 #include "shared/config.hpp"
 #include "shared/protocol.hpp"
@@ -526,12 +526,12 @@ std::string defaultUiPath() {
         const std::string executable(buffer);
         const auto        slash = executable.find_last_of('/');
         if (slash != std::string::npos) {
-            const std::string sibling = executable.substr(0, slash + 1) + "hyprcapture-ui";
+            const std::string sibling = executable.substr(0, slash + 1) + "niricapture-ui";
             if (access(sibling.c_str(), X_OK) == 0)
                 return sibling;
         }
     }
-    return "hyprcapture-ui";
+    return "niricapture-ui";
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,7 +1055,7 @@ void printUsage(const char* program) {
     std::printf("Options:\n");
     std::printf("  --mode <fullscreen|region>  Capture mode for the UI session (default: region)\n");
     std::printf("  --editor                    Open the annotation editor after selecting the capture\n");
-    std::printf("  --ui <path>                 UI executable (default: sibling hyprcapture-ui)\n");
+    std::printf("  --ui <path>                 UI executable (default: sibling niricapture-ui)\n");
     std::printf("  --keep                      Keep the runtime session files after the UI exits\n");
     std::printf("  -h, --help                  Show this help\n");
 }

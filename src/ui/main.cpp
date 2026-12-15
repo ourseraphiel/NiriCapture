@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
 
     hyprcapture::ui::traceTiming(QStringLiteral("ui.entry"));
     QApplication app(argc, argv);
-    QApplication::setApplicationName("hyprcapture-ui");
+    QApplication::setApplicationName("niricapture-ui");
     hyprcapture::ui::traceTiming(QStringLiteral("ui.app_ready"));
 
     QCommandLineParser parser;

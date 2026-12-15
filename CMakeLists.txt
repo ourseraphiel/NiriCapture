@@ -57,6 +57,10 @@ add_executable(hyprcapture-ui
   src/shared/trusted_path.cpp
 )
 
+# Keep the internal target name for upstream/test compatibility; only the
+# installed executable is renamed for the niri fork.
+set_target_properties(hyprcapture-ui PROPERTIES OUTPUT_NAME niricapture-ui)
+
 target_include_directories(hyprcapture-ui PRIVATE src)
 target_include_directories(hyprcapture-ui PRIVATE ${GIO_INCLUDE_DIRS})
 target_link_directories(hyprcapture-ui PRIVATE ${GIO_LIBRARY_DIRS})
@@ -131,6 +135,8 @@ if(BUILD_TESTING)
     if(TARGET niricapture-launch)
       add_test(NAME launcher-signals COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_signal_test.py $<TARGET_FILE:niricapture-launch>)
       set_tests_properties(launcher-signals PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+      add_test(NAME launcher-discovery COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_discovery_test.py $<TARGET_FILE:niricapture-launch> $<TARGET_FILE:hyprcapture-ui>)
+      set_tests_properties(launcher-discovery PROPERTIES TIMEOUT 10)
     endif()
   endif()
   add_executable(hyprcapture-mapped-image-test tests/mapped_image_test.cpp)
