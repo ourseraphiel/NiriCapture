@@ -44,7 +44,7 @@ class NotificationFixture:
         if method == 'GetCapabilities':
             invocation.return_value(GLib.Variant('(as)', ([],)))
         elif method == 'GetServerInformation':
-            invocation.return_value(GLib.Variant('(ssss)', ('fixture', 'HyprCapture', '1', '1.2')))
+            invocation.return_value(GLib.Variant('(ssss)', ('fixture', 'NiriCapture', '1', '1.2')))
         elif method == 'Notify':
             def acknowledge():
                 self.acknowledged.append(parameters.unpack())

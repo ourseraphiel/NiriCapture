@@ -309,7 +309,7 @@ int main(int argc, char** argv) {
             for (int i = 0; valid && i < 4; ++i)
                 values[i] = fields[i].toInt(&valid);
             if (!valid || values[2] <= 0 || values[3] <= 0) {
-                qWarning("HyprCapture: invalid pin geometry");
+                qWarning("NiriCapture: invalid pin geometry");
                 return 1;
             }
             pinGeometry = QRect(values[0], values[1], values[2], values[3]);
@@ -327,7 +327,7 @@ int main(int argc, char** argv) {
                 if (readySocket.bytesToWrite() != 0)
                     readySocket.waitForBytesWritten(500);
             }
-            qWarning("HyprCapture: %s", qPrintable(error));
+            qWarning("NiriCapture: %s", qPrintable(error));
             return 1;
         }
         if (!readyPath.isEmpty()) {

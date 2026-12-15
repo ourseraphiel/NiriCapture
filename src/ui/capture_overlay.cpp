@@ -624,7 +624,7 @@ void CaptureOverlay::saveRememberedSettings() {
     snapshot.mode = m_mode;
     snapshot.fullscreenScope = currentFullscreenScope();
     if (!hyprcapture::ui::saveSettings(snapshot))
-        qWarning("HyprCapture: could not save remembered settings");
+        qWarning("NiriCapture: could not save remembered settings");
 }
 
 CaptureOverlay::~CaptureOverlay() {
@@ -2444,7 +2444,7 @@ void CaptureOverlay::saveImage(const QImage& image,
                 for (const auto& path : savedScreens)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, path);
                 if (extraScreenFailed)
-                    hyprcapture::ui::showNotification(tr("HyprCapture"), tr("Could not save one or more monitor images."));
+                    hyprcapture::ui::showNotification(tr("NiriCapture"), tr("Could not save one or more monitor images."));
                 if (result->showThumbnail) {
                     // Prefer the downscaled preview; the target is the path the
                     // save actually published, never the pre-save planned path.

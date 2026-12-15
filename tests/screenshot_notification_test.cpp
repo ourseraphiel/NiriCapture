@@ -21,7 +21,7 @@ QByteArray contents(const QString& path) {
 }
 
 int notificationWorker(const QStringList& arguments) {
-    const bool system = arguments.contains(QStringLiteral("--app-name=HyprCapture"));
+    const bool system = arguments.contains(QStringLiteral("--app-name=NiriCapture"));
     const QString mode = qEnvironmentVariable("HC_NOTIFICATION_TEST_BEHAVIOR");
     if (mode == "timeout" || (system && mode == "system-timeout")) QThread::sleep(5);
     if (mode == "failure" || (system && mode == "system-failure")) return 1;
