@@ -602,7 +602,7 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
     if (targetScreen && windowHandle())
         windowHandle()->setScreen(targetScreen);
     if (auto* layerWindow = LayerShellQt::Window::get(windowHandle())) {
-        layerWindow->setScope("hyprcapture-ui");
+        layerWindow->setScope("niricapture-ui");
         layerWindow->setLayer(LayerShellQt::Window::LayerOverlay);
         if (targetScreen)
             layerWindow->setScreen(targetScreen);

@@ -239,7 +239,7 @@ class PinSurface final : public QWidget {
         windowHandle()->setScreen(m_screen);
         if (auto* layer = LayerShellQt::Window::get(windowHandle())) {
             layer->setScreen(m_screen);
-            layer->setScope(QStringLiteral("hyprcapture-pin"));
+            layer->setScope(QStringLiteral("niricapture-pin"));
             layer->setLayer(LayerShellQt::Window::LayerOverlay);
             layer->setAnchors(LayerShellQt::Window::Anchors{LayerShellQt::Window::AnchorTop} |
                               LayerShellQt::Window::AnchorBottom | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight);

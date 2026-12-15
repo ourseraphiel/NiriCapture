@@ -438,7 +438,7 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
     if (auto* layerWindow = LayerShellQt::Window::get(windowHandle())) {
         if (targetScreen)
             layerWindow->setScreen(targetScreen);
-        layerWindow->setScope("hyprcapture-thumbnail");
+        layerWindow->setScope("niricapture-thumbnail");
         layerWindow->setLayer(LayerShellQt::Window::LayerOverlay);
         layerWindow->setAnchors(
             LayerShellQt::Window::Anchors{alignment.testFlag(Qt::AlignLeft) ? LayerShellQt::Window::AnchorLeft : LayerShellQt::Window::AnchorRight} |
