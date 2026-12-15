@@ -313,6 +313,25 @@ int main(int argc, char** argv) {
         auto secondResult = writeCaptureOutput(image, collisionDefaults, {}, target, {});
         assert(secondResult.saveError.isEmpty());
         assert(secondResult.savedPath == collisionDir.filePath(QStringLiteral("collide-2.png")));
+        // The thumbnail is built from the save result, so Delete removes the
+        // file that was actually written and never the planned path (which is
+        // the racer's file after a collision retry).
+        ResultThumbnail savedThumb(QPixmap::fromImage(image), collisionResult.savedPath,
+                                   {}, collisionDir.path(), 0);
+        savedThumb.show();
+        app.processEvents();
+        QContextMenuEvent savedMenu(QContextMenuEvent::Mouse, QPoint(20, 20), QPoint(20, 20));
+        QApplication::sendEvent(&savedThumb, &savedMenu);
+        app.processEvents();
+        QPushButton* deleteButton = nullptr;
+        for (auto* button : savedThumb.findChildren<QPushButton*>())
+            if (button->text() == QStringLiteral("Delete")) deleteButton = button;
+        assert(deleteButton && deleteButton->isVisible());
+        deleteButton->click();
+        assert(!QFile::exists(collisionResult.savedPath));
+        assert(QFile::exists(secondResult.savedPath));
+        QFile racer(target);
+        assert(racer.open(QIODevice::ReadOnly) && racer.readAll() == QByteArrayLiteral("ORIGINAL"));
     }
     // Read-only directory: clean failure, no partial or temp file left behind.
     {

@@ -552,7 +552,7 @@ class InPlaceEditorTest final : public QObject {
         defaults.clipboard = true;
         auto overlay = std::make_unique<CaptureOverlay>(defaults, false, sessionJson(defaults, false));
         const auto image = overlay->m_monitorArtifacts.front().image;
-        overlay->saveImage(image, {}, {}, {}, false, defaults.mode, {});
+        overlay->saveImage(image, {}, {}, {}, defaults.mode, {});
         overlay->m_captureAborted = true;
         overlay.reset(); // Joins the save worker and invalidates its queued completion.
         QCoreApplication::processEvents();

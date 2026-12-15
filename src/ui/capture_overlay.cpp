@@ -2321,14 +2321,10 @@ void CaptureOverlay::renderAndSaveCapture() {
     const QString targetPath = thumbnailTargetPath(m_defaults, plannedOutputPath);
     const QString restoreClipboardPath =
         (m_defaults.clipboard && m_defaults.showThumbnail) ? hyprcapture::ui::runtimeFile("clipboard", ".json") : QString{};
-    bool thumbnailStarted = false;
-    if (m_defaults.showThumbnail && m_defaults.save && !edited) {
-        const QString previewPath = saveThumbnailPreview(image, m_defaults);
-        if (!previewPath.isEmpty()) {
-            showThumbnail(previewPath, targetPath, restoreClipboardPath);
-            thumbnailStarted = true;
-        }
-    }
+    // The thumbnail is launched only after the save completes, so its Open and
+    // Delete actions target the file that was actually written. A file created
+    // between planning and publishing (audit F08) makes the save retry the
+    // next suffix, and the planned path may belong to another file.
 
     if (!m_fadeOutStarted && !edited) {
         traceTiming(QStringLiteral("fade_start"));
@@ -2347,7 +2343,6 @@ void CaptureOverlay::renderAndSaveCapture() {
               clipboardSnapshot,
               m_defaults.save ? plannedOutputPath : targetPath,
               restoreClipboardPath,
-              thumbnailStarted,
               m_mode,
               filenameMetadata);
 }
@@ -2356,7 +2351,6 @@ void CaptureOverlay::saveImage(const QImage& image,
                                hyprcapture::ui::ClipboardSnapshotData clipboardSnapshot,
                                const QString& outputPath,
                                const QString& restoreClipboardPath,
-                               bool thumbnailStarted,
                                hyprcapture::CaptureMode mode,
                                hyprcapture::FilenameMetadata filenameMetadata) {
     const auto defaults = m_defaults;
@@ -2384,7 +2378,7 @@ void CaptureOverlay::saveImage(const QImage& image,
     QPointer<CaptureOverlay> overlay(this);
     auto* app = qApp; // The overlay joins the worker before the application is destroyed.
     m_saveWorker.reset(QThread::create([overlay, app, image, defaults, edited, outputPath, restoreClipboardPath,
-                                       thumbnailStarted, mode, filenameMetadata, otherScreens = std::move(otherScreens),
+                                       mode, filenameMetadata, otherScreens = std::move(otherScreens),
                                        clipboardSnapshot = std::move(clipboardSnapshot)] {
         QElapsedTimer totalTimer;
         totalTimer.start();
@@ -2409,7 +2403,7 @@ void CaptureOverlay::saveImage(const QImage& image,
             }
         }
         traceTiming(QStringLiteral("output_worker_total"), totalTimer.elapsed());
-        QMetaObject::invokeMethod(app, [overlay, image, result, thumbnailStarted, defaults, mode,
+        QMetaObject::invokeMethod(app, [overlay, image, result, defaults, mode,
                                        filenameMetadata, edited, outputPath, savedScreens, extraScreenFailed] {
             if (!overlay || overlay->m_captureAborted) return;
             overlay->m_saveWorker->wait();
@@ -2443,16 +2437,25 @@ void CaptureOverlay::saveImage(const QImage& image,
                 overlay->updateStatus();
                 return;
             }
-            const auto complete = [self = overlay.data(), image, result, thumbnailStarted, defaults, mode,
-                                   filenameMetadata, savedScreens, extraScreenFailed] {
+            const auto complete = [self = overlay.data(), image, result, defaults, mode,
+                                   filenameMetadata, edited, savedScreens, extraScreenFailed] {
                 if (defaults.save)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, result->savedPath);
                 for (const auto& path : savedScreens)
                     hyprcapture::ui::showScreenshotNotification(defaults, mode, filenameMetadata, path);
                 if (extraScreenFailed)
                     hyprcapture::ui::showNotification(tr("HyprCapture"), tr("Could not save one or more monitor images."));
-                if (result->showThumbnail && !thumbnailStarted)
-                    self->showThumbnail(result->savedPath, result->savedPath, result->restoreClipboardPath);
+                if (result->showThumbnail) {
+                    // Prefer the downscaled preview; the target is the path the
+                    // save actually published, never the pre-save planned path.
+                    QString previewPath = result->savedPath;
+                    if (defaults.save && !edited) {
+                        const QString renderedPreview = saveThumbnailPreview(image, defaults);
+                        if (!renderedPreview.isEmpty())
+                            previewPath = renderedPreview;
+                    }
+                    self->showThumbnail(previewPath, result->savedPath, result->restoreClipboardPath);
+                }
                 result->restoreClipboardPath.clear(); // The thumbnail now owns the snapshot.
                 qApp->quit();
             };

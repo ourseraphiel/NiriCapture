@@ -290,11 +290,13 @@ from the code as written) or **Potential** (requires a stated precondition).
   existing suffix/timestamp planning; the overlay completion check now treats a
   retried save as success. Verified live: the Phase-1 inotify race now saves
   `collide-1.png` (601×401, launcher exit 0) with the racer file byte-identical;
-  unit test covers `-1`/`-2` retries with no temp leftovers. **Residual:** the
-  result thumbnail is launched before the save with the *planned* target path, so
-  after a mid-save collision retry its Delete/Open target still names the planned
-  path (potentially the racing file). Normal (no-race) thumbnail/clipboard/
-  notification flows verified live.
+  unit test covers `-1`/`-2` retries with no temp leftovers. The result
+  thumbnail was initially launched before the save with the *planned* target
+  path, so after a mid-save retry its Delete/Open target could name the racing
+  file; fixed by launching it only after the save completes, with the published
+  path (verified live by deleting from the thumbnail after the race: the saved
+  `collide-1.png` was removed and the racer's `collide.png` stayed intact).
+  Normal (no-race) thumbnail/clipboard/notification flows verified live.
 
 ### F09 — Output writes are non-atomic and close/flush errors are discarded
 
