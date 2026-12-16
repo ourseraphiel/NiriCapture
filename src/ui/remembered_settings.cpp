@@ -1,17 +1,14 @@
 #include "ui/remembered_settings.hpp"
+#include "ui/settings_paths.hpp"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QStringList>
 #include <utility>
 
 namespace hyprcapture::ui {
 namespace {
-QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/hyprcapture/last-settings.ini";
-}
-
 // Use the same allowlist in both directions. Newly added configuration fields must
 // not silently become persistent (paths, capture targets and launch policy in particular).
 void transfer(QSettings& settings, CaptureDefaults& defaults, bool reading) {
@@ -30,7 +27,7 @@ void transfer(QSettings& settings, CaptureDefaults& defaults, bool reading) {
 
 bool restoreSettings(CaptureDefaults& defaults) {
     if (!defaults.rememberSettings) return false;
-    QSettings settings(settingsPath(), QSettings::IniFormat);
+    QSettings settings(settingsReadPath(QStringLiteral("last-settings.ini")), QSettings::IniFormat);
     if (settings.value("version").toInt() != 1 || settings.status() != QSettings::NoError) return false;
     transfer(settings, defaults, true);
     return true;
@@ -38,9 +35,9 @@ bool restoreSettings(CaptureDefaults& defaults) {
 
 bool saveSettings(const CaptureDefaults& defaults) {
     if (!defaults.rememberSettings) return true;
-    QDir directory(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
-    if (!directory.mkpath("hyprcapture")) return false;
-    QSettings settings(settingsPath(), QSettings::IniFormat);
+    const QString path = settingsWritePath(QStringLiteral("last-settings.ini"));
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QSettings settings(path, QSettings::IniFormat);
     // Only dropdown choices persist; discard keys written by older versions.
     settings.remove("mode");
     settings.remove("screenshotFormat");

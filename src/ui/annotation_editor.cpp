@@ -1,6 +1,7 @@
 #include "ui/annotation_editor.hpp"
 #include "ui/live_text_layer.hpp"
 #include "ui/color_mix.hpp"
+#include "ui/settings_paths.hpp"
 #include "ui/timing.hpp"
 #include <QColorSpace>
 #include <QWindow>
@@ -39,7 +40,6 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QToolButton>
@@ -59,6 +59,8 @@ enum class Tool { Select, Rectangle, Ellipse, Arrow, Line, Pen, Highlighter, Tex
 enum class Variant { Outline, Filled, Rounded, RoundedFilled, Straight, Curved, DoubleHeaded, DoubleCurved };
 
 using hyprcapture::ui::mixedColor;
+using hyprcapture::ui::settingsReadPath;
+using hyprcapture::ui::settingsWritePath;
 
 struct ThemeColors { QColor surface, border, ink, selected, hover, focus, accent; };
 
@@ -1766,12 +1768,13 @@ AnnotationEditor::AnnotationEditor(QWidget* parent) : QWidget(parent), m_impl(st
     auto& ui = *m_impl;
     ui.canvas = new AnnotationCanvas(this);
     ui.liveText = new hyprcapture::ui::LiveTextLayer(ui.canvas);
-    ui.settings = new QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/hyprcapture/editor.ini", QSettings::IniFormat, this);
-    const QColor savedColor(ui.settings->value("color", "#ff5252").toString());
+    const QSettings saved(settingsReadPath(QStringLiteral("editor.ini")), QSettings::IniFormat);
+    ui.settings = new QSettings(settingsWritePath(QStringLiteral("editor.ini")), QSettings::IniFormat, this);
+    const QColor savedColor(saved.value("color", "#ff5252").toString());
     if (savedColor.isValid())
         ui.canvas->color = savedColor;
-    ui.canvas->strokeWidth = std::clamp(ui.settings->value("width", 4).toInt(), 1, 24);
-    ui.dark = ui.settings->value("dark", QApplication::palette().color(QPalette::Window).lightness() < 128).toBool();
+    ui.canvas->strokeWidth = std::clamp(saved.value("width", 4).toInt(), 1, 24);
+    ui.dark = saved.value("dark", QApplication::palette().color(QPalette::Window).lightness() < 128).toBool();
     ui.toolbar = new ToolbarFrame(this);
     ui.toolbar->setObjectName("annotationToolbar");
     ui.variantPanel = new ToolbarFrame(this);

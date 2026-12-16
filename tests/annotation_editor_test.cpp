@@ -1,5 +1,6 @@
 #include "ui/annotation_editor.hpp"
 #include "ui/material_icon.hpp"
+#include "ui/remembered_settings.hpp"
 #include "ui/touch_gesture.hpp"
 #include <QtCore/qfloat16.h>
 #include <QPointingDevice>
@@ -8,6 +9,9 @@
 #include <QAbstractButton>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QHelpEvent>
 #include <QListWidget>
@@ -28,10 +32,16 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTest>
+#include <QVariantMap>
 #include <QWheelEvent>
 #include <future>
 
 namespace {
+using hyprcapture::CaptureDefaults;
+using hyprcapture::FullscreenScope;
+using hyprcapture::ui::restoreSettings;
+using hyprcapture::ui::saveSettings;
+
 QImage image(QSize size = QSize(240, 160), QColor color = Qt::transparent) {
     QImage result(size, QImage::Format_ARGB32_Premultiplied);
     result.fill(color);
@@ -109,10 +119,40 @@ void drag(AnnotationEditor& editor, const QPoint& from, const QPoint& to) {
     QApplication::processEvents();
 }
 void defaults() {
-    QSettings settings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/hyprcapture/editor.ini", QSettings::IniFormat);
-    settings.clear();
-    settings.sync();
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    for (const QString& file : {QStringLiteral("niricapture/editor.ini"), QStringLiteral("hyprcapture/editor.ini")})
+        QFile::remove(config + QLatin1Char('/') + file);
 }
+QByteArray fileContents(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+bool writeIni(const QString& path, const QVariantMap& values) {
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return false;
+    QSettings settings(path, QSettings::IniFormat);
+    for (auto it = values.cbegin(); it != values.cend(); ++it)
+        settings.setValue(it.key(), it.value());
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+// Point QStandardPaths at an isolated config root and restore the old value.
+class ConfigHomeScope {
+public:
+    explicit ConfigHomeScope(const QString& path) : m_previous(qgetenv("XDG_CONFIG_HOME")) {
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(path));
+    }
+    ~ConfigHomeScope() {
+        if (m_previous.isNull())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", m_previous);
+    }
+    ConfigHomeScope(const ConfigHomeScope&) = delete;
+    ConfigHomeScope& operator=(const ConfigHomeScope&) = delete;
+private:
+    QByteArray m_previous;
+};
 }
 
 class AnnotationEditorTest final : public QObject {
@@ -983,6 +1023,94 @@ class AnnotationEditorTest final : public QObject {
         selectTool(restored, 5);
         drag(restored, QPoint(20, 30), QPoint(100, 70));
         QCOMPARE(restored.resultImage().pixelColor(60, 50), QColor("#4d94ff"));
+    }
+
+    void editorSettingsReadLegacyWhenCurrentMissing() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        ConfigHomeScope scope(config.path());
+        const QString legacy = config.filePath("hyprcapture/editor.ini");
+        const QString current = config.filePath("niricapture/editor.ini");
+        QVERIFY(writeIni(legacy, {{"color", "#4d94ff"}, {"width", 11}, {"dark", true}}));
+        const QByteArray before = fileContents(legacy);
+        QVERIFY(!before.isEmpty());
+        {
+            AnnotationEditor editor;
+            initialize(editor, image());
+            QCOMPARE(editor.findChild<QSpinBox*>("annotationWidth")->value(), 11);
+            QVERIFY(editor.findChild<QToolButton*>("annotationThemeDark")->isChecked());
+            selectTool(editor, 5);
+            drag(editor, QPoint(20, 30), QPoint(100, 70));
+            QCOMPARE(editor.resultImage().pixelColor(60, 50), QColor("#4d94ff"));
+            QVERIFY(!QFileInfo::exists(current));
+            editor.findChild<QSpinBox*>("annotationWidth")->setValue(7);
+        }
+        QSettings saved(current, QSettings::IniFormat);
+        QCOMPARE(saved.value("width").toInt(), 7);
+        QCOMPARE(saved.value("color").toString(), QString("#4d94ff"));
+        QCOMPARE(fileContents(legacy), before);
+    }
+
+    void editorSettingsPreferCurrentOverLegacy() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        ConfigHomeScope scope(config.path());
+        const QString legacy = config.filePath("hyprcapture/editor.ini");
+        const QString current = config.filePath("niricapture/editor.ini");
+        QVERIFY(writeIni(legacy, {{"color", "#4d94ff"}, {"width", 11}, {"dark", true}}));
+        QVERIFY(writeIni(current, {{"color", "#ff5252"}, {"width", 6}, {"dark", false}}));
+        const QByteArray before = fileContents(legacy);
+        AnnotationEditor editor;
+        initialize(editor, image());
+        QCOMPARE(editor.findChild<QSpinBox*>("annotationWidth")->value(), 6);
+        QVERIFY(!editor.findChild<QToolButton*>("annotationThemeDark")->isChecked());
+        selectTool(editor, 5);
+        drag(editor, QPoint(20, 30), QPoint(100, 70));
+        QCOMPARE(editor.resultImage().pixelColor(60, 50), QColor("#ff5252"));
+        QCOMPARE(fileContents(legacy), before);
+    }
+
+    void rememberedSettingsReadLegacyWhenCurrentMissing() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        ConfigHomeScope scope(config.path());
+        const QString legacy = config.filePath("hyprcapture/last-settings.ini");
+        const QString current = config.filePath("niricapture/last-settings.ini");
+        QVERIFY(writeIni(legacy, {{"version", 1}, {"fullscreenScope", "current"}}));
+        const QByteArray before = fileContents(legacy);
+        CaptureDefaults defaults;
+        defaults.rememberSettings = true;
+        defaults.fullscreenScope = FullscreenScope::All;
+        QVERIFY(restoreSettings(defaults));
+        QCOMPARE(static_cast<int>(defaults.fullscreenScope), static_cast<int>(FullscreenScope::Current));
+        QVERIFY(!QFileInfo::exists(current));
+        defaults.fullscreenScope = FullscreenScope::PerMonitor;
+        QVERIFY(saveSettings(defaults));
+        QSettings saved(current, QSettings::IniFormat);
+        QCOMPARE(saved.value("version").toInt(), 1);
+        QCOMPARE(saved.value("fullscreenScope").toString(), QString("per-monitor"));
+        QCOMPARE(fileContents(legacy), before);
+    }
+
+    void rememberedSettingsPreferCurrentOverLegacy() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        ConfigHomeScope scope(config.path());
+        const QString legacy = config.filePath("hyprcapture/last-settings.ini");
+        const QString current = config.filePath("niricapture/last-settings.ini");
+        QVERIFY(writeIni(legacy, {{"version", 1}, {"fullscreenScope", "current"}}));
+        QVERIFY(writeIni(current, {{"version", 1}, {"fullscreenScope", "per-monitor"}}));
+        const QByteArray before = fileContents(legacy);
+        CaptureDefaults defaults;
+        defaults.rememberSettings = true;
+        defaults.fullscreenScope = FullscreenScope::All;
+        QVERIFY(restoreSettings(defaults));
+        QCOMPARE(static_cast<int>(defaults.fullscreenScope), static_cast<int>(FullscreenScope::PerMonitor));
+        defaults.fullscreenScope = FullscreenScope::All;
+        QVERIFY(saveSettings(defaults));
+        QSettings saved(current, QSettings::IniFormat);
+        QCOMPARE(saved.value("fullscreenScope").toString(), QString("all"));
+        QCOMPARE(fileContents(legacy), before);
     }
 };
 
