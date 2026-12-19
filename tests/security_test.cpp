@@ -90,11 +90,62 @@ void testXdgNixProfile() {
     umask(mask);
 }
 
+#ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
+void testConfiguredTrustedBinDirectories() {
+    const QStringList directories =
+        QString::fromUtf8(NIRICAPTURE_TRUSTED_BIN_DIRS).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    require(!directories.isEmpty(), "configured trusted-bin list is nonempty");
+    const QString directory = directories.first();
+    require(QDir::isAbsolutePath(directory), "configured trusted-bin directory is absolute");
+    require(QDir().mkpath(directory), "configured trusted-bin directory exists");
+    const QByteArray nativeDirectory = QFile::encodeName(directory);
+    require(chmod(nativeDirectory.constData(), 0700) == 0, "configured trusted-bin directory is private");
+
+    const QString name = QStringLiteral("hyprcapture-configured-bin-test");
+    const QString executable = QDir(directory).filePath(name);
+    QFile::remove(executable);
+    QFile tool(executable);
+    require(tool.open(QIODevice::WriteOnly), "configured trusted-bin tool is created");
+    tool.write("#!/bin/sh\nexit 0\n");
+    tool.close();
+    require(tool.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner),
+            "configured trusted-bin tool is private");
+
+    const QStringList path = hyprcapture::ui::trustedProcessEnvironment()
+                                 .value(QStringLiteral("PATH"))
+                                 .split(QLatin1Char(':'));
+    require(path.contains(directory), "configured trusted-bin directory is added to child PATH");
+    require(hyprcapture::ui::trustedSystemProgram(name) == executable,
+            "configured trusted-bin executable resolves");
+
+    require(chmod(nativeDirectory.constData(), 0770) == 0,
+            "configured trusted-bin directory can be made group-writable");
+    require(hyprcapture::ui::trustedSystemProgram(name).isEmpty(),
+            "group-writable configured trusted-bin directory is rejected");
+    require(chmod(nativeDirectory.constData(), 0700) == 0,
+            "configured trusted-bin directory permissions restored");
+
+    require(tool.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                QFileDevice::ExeOwner | QFileDevice::WriteOther),
+            "configured trusted-bin tool can be made world-writable");
+    require(hyprcapture::ui::trustedSystemProgram(name).isEmpty(),
+            "world-writable configured trusted-bin executable is rejected");
+    require(tool.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner),
+            "configured trusted-bin tool permissions restored");
+    require(hyprcapture::ui::trustedSystemProgram(name) == executable,
+            "restored configured trusted-bin executable resolves");
+    require(tool.remove(), "configured trusted-bin tool is removed");
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     testXdgNixProfile();
+#ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
+    testConfiguredTrustedBinDirectories();
+#endif
     const auto originalMask = umask(0000);
 
     const QString path = hyprcapture::ui::runtimeFile(QStringLiteral("security"), QStringLiteral(".png"));

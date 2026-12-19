@@ -55,8 +55,8 @@ std::vector<std::string> searchDirectories() {
             remaining.remove_prefix(end + 1);
         }
     }
-#ifdef HYPRCAPTURE_TRUSTED_BIN_DIRS
-    std::string_view extra(HYPRCAPTURE_TRUSTED_BIN_DIRS);
+#ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
+    std::string_view extra(NIRICAPTURE_TRUSTED_BIN_DIRS);
     while (!extra.empty()) {
         const auto end = extra.find(':');
         add(extra.substr(0, end));

@@ -17,7 +17,7 @@
             "Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.",
             "Configure the launcher with `$XDG_CONFIG_HOME/niricapture/config.ini`, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to `$XDG_STATE_HOME/niricapture/launcher.log` and summarised once in a desktop notification. A commented example is installed with the package.",
             "Build a distributable release archive with `cmake --build build --target package`. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.",
-            "The installed UI is now `niricapture-ui` and layer namespaces are `niricapture-*`. Notifications identify as `NiriCapture`, and private runtime files use `niricapture-$UID`. Existing `hyprcapture/editor.ini` and `hyprcapture/last-settings.ini` files are read when the new `niricapture/` files are absent; writes go only to the new paths."
+            "The installed UI is now `niricapture-ui` and layer namespaces are `niricapture-*`. Notifications identify as `NiriCapture`, and private runtime files use `niricapture-$UID`. Existing `hyprcapture/editor.ini` and `hyprcapture/last-settings.ini` files are read when the new `niricapture/` files are absent; writes go only to the new paths. Set the interface language with `NIRICAPTURE_LANGUAGE`; `HYPRCAPTURE_LANGUAGE` remains as a fallback."
           ]
         },
         {
@@ -33,6 +33,7 @@
           "title": "Changed and removed",
           "items": [
             "NiriCapture is a niri-only fork of HyprCapture. The Hyprland plugin, `hyprcapture-shot`, Hyprland notification backend, session-lock and Hymission plumbing, `hyprctl` fallbacks, recording and audio helpers, HDR/HEIC output, scrolling capture, window capture, fusion mode, OpenCV, and the old Nix/Arch/Omarchy packaging are removed. Screenshot output is always PNG.",
+            "The CMake option for extra trusted program directories is now `NIRICAPTURE_TRUSTED_BIN_DIRS`; `HYPRCAPTURE_TRUSTED_BIN_DIRS` remains as a deprecated alias.",
             "The release tag scheme for NiriCapture is `v<version>` (starting with `v0.8.0`). Historical entries in the changelog remain linked to the upstream HyprCapture repository and their Hyprland-specific tags."
           ]
         },

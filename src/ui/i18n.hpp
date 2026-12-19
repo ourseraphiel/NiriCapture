@@ -6,7 +6,8 @@
 namespace hyprcapture::ui {
 
 // Install before constructing widgets. Explicit language overrides the environment;
-// empty, "auto", and "system" use HYPRCAPTURE_LANGUAGE, then the system locale.
+// empty, "auto", and "system" use NIRICAPTURE_LANGUAGE, then legacy
+// HYPRCAPTURE_LANGUAGE, then the system locale.
 // Returns the selected catalog locale. Unknown locales fall back to English.
 QString installUiTranslations(const QString& language = {});
 QString activeUiLanguage();

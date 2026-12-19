@@ -213,7 +213,7 @@
             <li>Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.</li>
             <li>Configure the launcher with <code>$XDG_CONFIG_HOME/niricapture/config.ini</code>, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to <code>$XDG_STATE_HOME/niricapture/launcher.log</code> and summarised once in a desktop notification. A commented example is installed with the package.</li>
             <li>Build a distributable release archive with <code>cmake --build build --target package</code>. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.</li>
-            <li>The installed UI is now <code>niricapture-ui</code> and layer namespaces are <code>niricapture-*</code>. Notifications identify as <code>NiriCapture</code>, and private runtime files use <code>niricapture-$UID</code>. Existing <code>hyprcapture/editor.ini</code> and <code>hyprcapture/last-settings.ini</code> files are read when the new <code>niricapture/</code> files are absent; writes go only to the new paths.</li>
+            <li>The installed UI is now <code>niricapture-ui</code> and layer namespaces are <code>niricapture-*</code>. Notifications identify as <code>NiriCapture</code>, and private runtime files use <code>niricapture-$UID</code>. Existing <code>hyprcapture/editor.ini</code> and <code>hyprcapture/last-settings.ini</code> files are read when the new <code>niricapture/</code> files are absent; writes go only to the new paths. Set the interface language with <code>NIRICAPTURE_LANGUAGE</code>; <code>HYPRCAPTURE_LANGUAGE</code> remains as a fallback.</li>
           </ul>
           <h3>Fixed</h3>
           <ul>
@@ -225,6 +225,7 @@
           <h3>Changed and removed</h3>
           <ul>
             <li>NiriCapture is a niri-only fork of HyprCapture. The Hyprland plugin, <code>hyprcapture-shot</code>, Hyprland notification backend, session-lock and Hymission plumbing, <code>hyprctl</code> fallbacks, recording and audio helpers, HDR/HEIC output, scrolling capture, window capture, fusion mode, OpenCV, and the old Nix/Arch/Omarchy packaging are removed. Screenshot output is always PNG.</li>
+            <li>The CMake option for extra trusted program directories is now <code>NIRICAPTURE_TRUSTED_BIN_DIRS</code>; <code>HYPRCAPTURE_TRUSTED_BIN_DIRS</code> remains as a deprecated alias.</li>
             <li>The release tag scheme for NiriCapture is <code>v&lt;version&gt;</code> (starting with <code>v0.8.0</code>). Historical entries in the changelog remain linked to the upstream HyprCapture repository and their Hyprland-specific tags.</li>
           </ul>
           <h3>Compatibility</h3>

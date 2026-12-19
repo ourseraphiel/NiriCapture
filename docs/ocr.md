@@ -343,8 +343,11 @@ Executables must resolve to absolute trusted paths: regular executable files
 owned by root or the current user with no group/other write permissions, under
 trusted parent directories. Relative executable paths containing `/` are
 rejected; use absolute paths or `~/...`. Bare names search absolute trusted PATH
-directories and the usual system/Nix paths. Empty and relative PATH entries are
-ignored. The child receives the existing desktop environment allowlist, plus
+directories, the usual system/Nix paths, and extra directories configured at
+build time with `NIRICAPTURE_TRUSTED_BIN_DIRS` (the deprecated
+`HYPRCAPTURE_TRUSTED_BIN_DIRS` cache option is an alias). Empty and relative
+PATH entries are ignored, and configured directories still pass the same trust
+checks. The child receives the existing desktop environment allowlist, plus
 the filtered PATH; arbitrary environment variables and loader injections are
 not inherited.
 

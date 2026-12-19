@@ -16,7 +16,19 @@ include(CTest)
 include(GNUInstallDirs)
 
 set(HYPRCAPTURE_DEFAULT_HELPER_PATH "" CACHE FILEPATH "Optional trusted default path to hyprcapture-ui")
-set(HYPRCAPTURE_TRUSTED_BIN_DIRS "" CACHE STRING "Colon-separated extra trusted program directories")
+set(HYPRCAPTURE_TRUSTED_BIN_DIRS "" CACHE STRING "Deprecated alias for NIRICAPTURE_TRUSTED_BIN_DIRS")
+set(NIRICAPTURE_TRUSTED_BIN_DIRS "" CACHE STRING "Colon-separated extra trusted program directories")
+if(HYPRCAPTURE_TRUSTED_BIN_DIRS)
+  message(DEPRECATION "HYPRCAPTURE_TRUSTED_BIN_DIRS is deprecated; use NIRICAPTURE_TRUSTED_BIN_DIRS instead")
+  if(NIRICAPTURE_TRUSTED_BIN_DIRS)
+    if(NOT NIRICAPTURE_TRUSTED_BIN_DIRS STREQUAL HYPRCAPTURE_TRUSTED_BIN_DIRS)
+      message(WARNING "Both NIRICAPTURE_TRUSTED_BIN_DIRS and deprecated HYPRCAPTURE_TRUSTED_BIN_DIRS are set; using NIRICAPTURE_TRUSTED_BIN_DIRS")
+    endif()
+  else()
+    set(NIRICAPTURE_TRUSTED_BIN_DIRS "${HYPRCAPTURE_TRUSTED_BIN_DIRS}" CACHE STRING
+      "Colon-separated extra trusted program directories" FORCE)
+  endif()
+endif()
 
 include(cmake/Dependencies.cmake)
 
@@ -24,8 +36,8 @@ add_compile_definitions(WLR_USE_UNSTABLE)
 if(HYPRCAPTURE_DEFAULT_HELPER_PATH)
   add_compile_definitions(HYPRCAPTURE_DEFAULT_HELPER_PATH="${HYPRCAPTURE_DEFAULT_HELPER_PATH}")
 endif()
-if(HYPRCAPTURE_TRUSTED_BIN_DIRS)
-  add_compile_definitions(HYPRCAPTURE_TRUSTED_BIN_DIRS="${HYPRCAPTURE_TRUSTED_BIN_DIRS}")
+if(NIRICAPTURE_TRUSTED_BIN_DIRS)
+  add_compile_definitions(NIRICAPTURE_TRUSTED_BIN_DIRS="${NIRICAPTURE_TRUSTED_BIN_DIRS}")
 endif()
 add_compile_options(
   -g

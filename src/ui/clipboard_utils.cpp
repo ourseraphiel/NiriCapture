@@ -52,8 +52,8 @@ QString trustedExecutablePath(const QString& path) {
 
 QString trustedSystemProgramImpl(const QString& name) {
     QStringList directories;
-#ifdef HYPRCAPTURE_TRUSTED_BIN_DIRS
-    directories.append(QString::fromUtf8(HYPRCAPTURE_TRUSTED_BIN_DIRS).split(QLatin1Char(':'), Qt::SkipEmptyParts));
+#ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
+    directories.append(QString::fromUtf8(NIRICAPTURE_TRUSTED_BIN_DIRS).split(QLatin1Char(':'), Qt::SkipEmptyParts));
 #endif
     if (const QString home = QDir::homePath(); !home.isEmpty())
         directories.append(QDir(home).filePath(QStringLiteral(".nix-profile/bin")));
@@ -576,8 +576,8 @@ QProcessEnvironment trustedProcessEnvironment() {
     const auto source = QProcessEnvironment::systemEnvironment();
     QProcessEnvironment env;
     QStringList directories;
-#ifdef HYPRCAPTURE_TRUSTED_BIN_DIRS
-    directories.append(QString::fromUtf8(HYPRCAPTURE_TRUSTED_BIN_DIRS).split(QLatin1Char(':'), Qt::SkipEmptyParts));
+#ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
+    directories.append(QString::fromUtf8(NIRICAPTURE_TRUSTED_BIN_DIRS).split(QLatin1Char(':'), Qt::SkipEmptyParts));
 #endif
     if (const QString home = QDir::homePath(); !home.isEmpty())
         directories.append(QDir(home).filePath(QStringLiteral(".nix-profile/bin")));

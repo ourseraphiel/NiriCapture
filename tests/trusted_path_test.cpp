@@ -71,6 +71,31 @@ int main(int argc, char** argv) {
 
     setMode(executable, 0775);
     require(!hyprcapture::security::trustedExecutablePath(executable.string(), boundary), "writable executable is rejected");
+    setMode(executable, 0755);
+
+    require(!hyprcapture::security::trustedExecutablePath("", boundary), "empty executable path is rejected");
+    require(!hyprcapture::security::trustedExecutablePath("bin/tool", boundary), "relative executable path is rejected");
+    require(hyprcapture::security::trustedExecutablePath(executable.string(), boundary) == executable.string(),
+            "trusted executable is accepted again after restoring permissions");
+
+    setMode(executable, 0644);
+    require(!hyprcapture::security::trustedExecutablePath(executable.string(), boundary), "non-executable file is rejected");
+    setMode(executable, 0755);
+
+    const auto directoryCandidate = bin / "directory";
+    std::filesystem::create_directory(directoryCandidate);
+    setMode(directoryCandidate, 0755);
+    require(!hyprcapture::security::trustedExecutablePath(directoryCandidate.string(), boundary),
+            "directory candidate is rejected");
+
+    const auto link = bin / "tool-link";
+    std::filesystem::create_symlink(executable, link);
+    require(hyprcapture::security::trustedExecutablePath(link.string(), boundary) == executable.string(),
+            "trusted symlink resolves to the executable");
+    setMode(executable, 0775);
+    require(!hyprcapture::security::trustedExecutablePath(link.string(), boundary),
+            "symlink to a writable executable is rejected");
+    setMode(executable, 0755);
 
     std::cout << "hyprcapture trusted path tests passed\n";
     return 0;

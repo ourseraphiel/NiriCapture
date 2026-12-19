@@ -5,11 +5,13 @@ shared annotation, capture-mode, background, and action vocabulary. Unknown
 source strings and unsupported languages use the original English text.
 
 Language selection: an explicit `language` setting or `--language` option wins;
-`auto`, `system`, and an empty value select `HYPRCAPTURE_LANGUAGE`, then the system
-locale. Regional forms such as `de_DE` use their base language. `zh_Hant`, `zh_TW`,
-`zh_HK`, and `zh_MO` use Traditional Chinese; other Chinese forms use Simplified
-Chinese. Qt's installed `qtbase` translations are loaded when available to localize
-standard dialogs; HyprCapture labels are embedded and require no runtime assets.
+`auto`, `system`, and an empty value select `NIRICAPTURE_LANGUAGE` (falling back to
+legacy `HYPRCAPTURE_LANGUAGE` when the new variable is unset or automatic), then
+the system locale. Regional forms such as `de_DE` use their base language.
+`zh_Hant`, `zh_TW`, `zh_HK`, and `zh_MO` use Traditional Chinese; other Chinese
+forms use Simplified Chinese. Qt's installed `qtbase` translations are loaded
+when available to localize standard dialogs; HyprCapture labels are embedded and
+require no runtime assets.
 
 Edit `ui_catalog.json`, then run `python3 translations/generate_catalog.py` to
 regenerate `src/ui/translations_catalog.hpp`. The generator checks that all

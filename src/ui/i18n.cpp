@@ -90,7 +90,9 @@ QStringList availableUiLanguages() {
 QString installUiTranslations(const QString& language) {
     QString requested = language;
     if (automaticLanguage(requested)) {
-        requested = qEnvironmentVariable("HYPRCAPTURE_LANGUAGE");
+        requested = qEnvironmentVariable("NIRICAPTURE_LANGUAGE");
+        if (automaticLanguage(requested))
+            requested = qEnvironmentVariable("HYPRCAPTURE_LANGUAGE");
         if (automaticLanguage(requested))
             requested = QLocale::system().name();
     }
