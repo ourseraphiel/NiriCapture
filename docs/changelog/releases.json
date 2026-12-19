@@ -1,12 +1,54 @@
 {
-  "project": "HyprCapture",
-  "repository": "gfhdhytghd/HyprCapture",
-  "site_url": "https://gfhdhytghd.github.io/HyprCapture/",
+  "project": "NiriCapture",
+  "repository": "ourseraphiel/NiriCapture",
+  "site_url": "https://ourseraphiel.github.io/NiriCapture/",
   "releases": [
+    {
+      "tag": "v0.8.0",
+      "version": "0.8.0",
+      "platform": "niri",
+      "published_at": "2026-12-19T14:44:56Z",
+      "headline": "NiriCapture arrives for niri with safer saves and a native launcher",
+      "sections": [
+        {
+          "title": "New",
+          "items": [
+            "Capture the focused output on niri with `niricapture-launch`, which uses `wlr-screencopy` to freeze the screen, defaults to region selection, and supports `--mode fullscreen` and `--editor`. The package installs `niricapture-launch`, `niricapture-ui`, and the OCR helper `hyprcapture-ocr`.",
+            "Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.",
+            "Configure the launcher with `$XDG_CONFIG_HOME/niricapture/config.ini`, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to `$XDG_STATE_HOME/niricapture/launcher.log` and summarised once in a desktop notification. A commented example is installed with the package.",
+            "Build a distributable release archive with `cmake --build build --target package`. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.",
+            "The installed UI is now `niricapture-ui` and layer namespaces are `niricapture-*`. Notifications identify as `NiriCapture`, and private runtime files use `niricapture-$UID`. Existing `hyprcapture/editor.ini` and `hyprcapture/last-settings.ini` files are read when the new `niricapture/` files are absent; writes go only to the new paths."
+          ]
+        },
+        {
+          "title": "Fixed",
+          "items": [
+            "The launcher forwards SIGTERM, SIGINT, and SIGHUP to the UI, sets a parent-death signal on the child, and cleans up its private runtime directory on exit. It also bounds the UI wait to ten minutes by default and bounds the total screencopy wait to five seconds.",
+            "Screenshots are written atomically through a temporary file in the destination directory. Write, flush, fsync, and close errors are checked, existing files are never overwritten, filename collisions retry with a unique suffix, and the thumbnail's open and delete actions target the file that was actually saved.",
+            "A failed save restores the overlay and shows a clear error instead of leaving the capture hidden. Escape cancels text editing, `confirm_before_capture` is honoured on region release, and the capture button is hidden while the editor is active.",
+            "Crosshair selection guides extend to the monitor edges, and the unused toolbar stylesheet arguments that produced a Qt runtime warning were removed."
+          ]
+        },
+        {
+          "title": "Changed and removed",
+          "items": [
+            "NiriCapture is a niri-only fork of HyprCapture. The Hyprland plugin, `hyprcapture-shot`, Hyprland notification backend, session-lock and Hymission plumbing, `hyprctl` fallbacks, recording and audio helpers, HDR/HEIC output, scrolling capture, window capture, fusion mode, OpenCV, and the old Nix/Arch/Omarchy packaging are removed. Screenshot output is always PNG.",
+            "The release tag scheme for NiriCapture is `v<version>` (starting with `v0.8.0`). Historical entries in the changelog remain linked to the upstream HyprCapture repository and their Hyprland-specific tags."
+          ]
+        },
+        {
+          "title": "Compatibility",
+          "items": [
+            "Requires a running niri session with `wlr-screencopy`; runtime tools include `wl-clipboard` for clipboard output, `libnotify` for notifications, and a desktop notification daemon. The release archive is dynamically linked against the system Qt 6, LayerShellQt, GLib/GIO, OpenSSL, ICU, Wayland, and C++ runtime libraries rather than bundling them."
+          ]
+        }
+      ]
+    },
     {
       "tag": "v0.7.0-v0.57.2",
       "version": "0.7.0",
       "hyprland": "0.57.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-11-24T15:20:32Z",
       "headline": "Live Text OCR, scriptable screenshots, and more reliable recording",
       "sections": [
@@ -48,6 +90,7 @@
       "tag": "v0.6.0-v0.57.0",
       "version": "0.6.0",
       "hyprland": "0.57.0",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-11-02T18:01:06Z",
       "headline": "The annotation editor follows your Qt theme",
       "sections": [
@@ -71,6 +114,7 @@
       "tag": "v0.5.0-v0.57.0",
       "version": "0.5.0",
       "hyprland": "0.57.0",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-10-29T16:49:00Z",
       "headline": "Hyprland 0.57, on-demand saving and smooth selection on large outputs",
       "sections": [
@@ -114,6 +158,7 @@
       "tag": "v0.4.2-0.56.2",
       "version": "0.4.2",
       "hyprland": "0.56.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-10-12T07:02:45Z",
       "headline": "Window highlights follow Hymission thumbnails",
       "sections": [
@@ -129,6 +174,7 @@
       "tag": "v0.4.1-0.56.2",
       "version": "0.4.1",
       "hyprland": "0.56.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-10-11T21:36:02Z",
       "headline": "Session-lock safety, sturdier scrolling captures, and faster HDR overlays",
       "sections": [
@@ -157,6 +203,7 @@
       "tag": "v0.4.0-0.56.2",
       "version": "0.4.0",
       "hyprland": "0.56.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-10-11T20:41:06Z",
       "headline": "HDR screenshots with gain-map HEIC, native HDR editing, and Omarchy installation",
       "sections": [
@@ -213,6 +260,7 @@
       "tag": "v0.3.0-0.56.2",
       "version": "0.3.0",
       "hyprland": "0.56.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-10-08T19:41:51Z",
       "headline": "Native scrolling screenshots, in-place editing, desktop pins, and Hymission Stage capture",
       "sections": [
@@ -269,6 +317,7 @@
       "tag": "v0.2.8-0.56.2",
       "version": "0.2.8",
       "hyprland": "0.56.2",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-09-06T19:13:22Z",
       "headline": "Audio recording, echo cancellation, and accurate video timing",
       "sections": [
@@ -302,6 +351,7 @@
       "tag": "v0.2.7-0.56.1",
       "version": "0.2.7",
       "hyprland": "0.56.1",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-08-07T02:32:30Z",
       "headline": "Correct window backgrounds and transparency",
       "sections": [
@@ -319,6 +369,7 @@
       "tag": "v0.2.6-0.56.0",
       "version": "0.2.6",
       "hyprland": "0.56.0",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-07-27T15:47:49Z",
       "headline": "Lua-only plugin API",
       "sections": [
@@ -341,6 +392,7 @@
       "tag": "v0.2.5-0.56.0",
       "version": "0.2.5",
       "hyprland": "0.56.0",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-07-27T06:46:51Z",
       "headline": "Hyprland 0.56 support and a Nix flake",
       "sections": [
@@ -370,6 +422,7 @@
       "tag": "v0.2.4-0.55.4",
       "version": "0.2.4",
       "hyprland": "0.55.4",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-06-23T15:18:11Z",
       "headline": "Rotated monitors and faster thumbnails",
       "sections": [
@@ -392,6 +445,7 @@
       "tag": "v0.2.3-0.55.4",
       "version": "0.2.3",
       "hyprland": "0.55.4",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-06-20T07:23:46Z",
       "headline": "hymission overview support",
       "sections": [
@@ -414,6 +468,7 @@
       "tag": "v0.2.2-0.55",
       "version": "0.2.2",
       "hyprland": "0.55",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-06-19T20:30:36Z",
       "headline": "Export pipe for external tools",
       "sections": [
@@ -431,6 +486,7 @@
       "tag": "v0.2.1-0.55",
       "version": "0.2.1",
       "hyprland": "0.55",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-05-09T15:15:40Z",
       "headline": "Hyprland 0.55 and better window shadows",
       "sections": [
@@ -455,6 +511,7 @@
       "tag": "v0.2.0-0.54.3",
       "version": "0.2.0",
       "hyprland": "0.54.3",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-05-05T06:57:54Z",
       "headline": "Renamed to HyprCapture, fusion mode, and watermarks",
       "sections": [
@@ -486,6 +543,7 @@
       "tag": "v0.1.0-0.54.3",
       "version": "0.1.0",
       "hyprland": "0.54.3",
+      "repository": "gfhdhytghd/HyprCapture",
       "published_at": "2026-05-03T08:24:03Z",
       "headline": "First release (as hyprshot)",
       "sections": [

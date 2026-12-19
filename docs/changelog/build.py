@@ -4,7 +4,7 @@
 Usage:
   python3 docs/changelog/build.py            # write docs/index.html
   python3 docs/changelog/build.py --check    # fail if docs/index.html is stale
-  gh api repos/gfhdhytghd/HyprCapture/releases --paginate \
+  gh api repos/ourseraphiel/NiriCapture/releases --paginate \\
     | python3 docs/changelog/build.py --verify-github -
 
 Only the Python standard library is required.
@@ -62,11 +62,21 @@ def validate(data):
         where = f"release {tag or '?'}"
         fail_unless(tag not in seen, f"{where}: duplicate tag")
         seen.add(tag)
-        fail_unless(VERSION_RE.match(release.get("version", "")), f"{where}: version must look like 1.2.3")
-        fail_unless(HYPRLAND_RE.match(release.get("hyprland", "")), f"{where}: hyprland must look like 0.56 or 0.56.2")
-        # Releases up to 0.4.2 used v<version>-<hyprland>; later ones use v<version>-v<hyprland>.
-        expected = (f"v{release['version']}-v{release['hyprland']}", f"v{release['version']}-{release['hyprland']}")
-        fail_unless(tag in expected, f"{where}: tag should be {expected[0]} given version and hyprland")
+        version = release.get("version", "")
+        fail_unless(VERSION_RE.match(version), f"{where}: version must look like 1.2.3")
+        repository = release.get("repository")
+        if repository is not None:
+            fail_unless(isinstance(repository, str) and "/" in repository and " " not in repository,
+                        f"{where}: repository must look like owner/name")
+        if "hyprland" in release:
+            fail_unless("platform" not in release, f"{where}: hyprland releases must not set platform")
+            fail_unless(HYPRLAND_RE.match(release.get("hyprland", "")), f"{where}: hyprland must look like 0.56 or 0.56.2")
+            # Releases up to 0.4.2 used v<version>-<hyprland>; later ones use v<version>-v<hyprland>.
+            expected = (f"v{version}-v{release['hyprland']}", f"v{version}-{release['hyprland']}")
+            fail_unless(tag in expected, f"{where}: tag should be {expected[0]} given version and hyprland")
+        else:
+            fail_unless(release.get("platform") == "niri", f"{where}: missing hyprland or platform \"niri\"")
+            fail_unless(tag == f"v{version}", f"{where}: niri release tag should be v{version}")
         published = release.get("published_at", "")
         fail_unless(TIMESTAMP_RE.match(published), f"{where}: published_at must be UTC like 2026-01-31T12:00:00Z")
         datetime.datetime.strptime(published, "%Y-%m-%dT%H:%M:%SZ")
@@ -114,6 +124,10 @@ def anchor(tag):
     return re.sub(r"[^a-z0-9-]+", "-", tag.lower()).strip("-")
 
 
+def release_repository(data, release):
+    return release.get("repository", data["repository"])
+
+
 def render(data):
     repo_url = f"https://github.com/{data['repository']}"
     releases = data["releases"]
@@ -122,7 +136,7 @@ def render(data):
 
     unreleased = data.get("unreleased")
     if unreleased:
-        compare = f"{repo_url}/compare/{unreleased['since']}...master"
+        compare = f"{repo_url}/compare/{unreleased['since']}...niri-port"
         nav.append('      <li><a href="#unreleased">Unreleased <span>next</span></a></li>')
         entries.append(f"""      <li>
         <article class="entry unreleased" id="unreleased" aria-labelledby="unreleased-title">
@@ -132,7 +146,7 @@ def render(data):
           </div>
           <p class="summary">{inline(unreleased['summary'], repo_url)}</p>
 {render_sections(unreleased['sections'], repo_url, 10)}
-          <div class="entry-foot"><a href="{compare}">Compare {html.escape(unreleased['since'])}…master</a></div>
+          <div class="entry-foot"><a href="{compare}">Compare {html.escape(unreleased['since'])}…niri-port</a></div>
         </article>
       </li>""")
 
@@ -143,25 +157,34 @@ def render(data):
         date = release["published_at"][:10]
         day = datetime.date.fromisoformat(date)
         pretty = f"{day:%b} {day.day}, {day.year}"
-        url = f"{repo_url}/releases/tag/{tag}"
+        release_repo_url = f"https://github.com/{release_repository(data, release)}"
+        url = f"{release_repo_url}/releases/tag/{tag}"
         latest = '<span class="badge latest">Latest</span>' if index == 0 else ""
+        if "hyprland" in release:
+            platform = f'<span class="badge">Hyprland {html.escape(release["hyprland"])}</span>'
+        else:
+            platform = '<span class="badge">niri</span>'
         nav.append(f'      <li><a href="#{slug}">{html.escape(release["version"])} <span>{date}</span></a></li>')
 
         foot = [f'<a href="{url}">Release notes for {tag_html} on GitHub</a>']
         if index + 1 < len(releases):
-            older = releases[index + 1]["tag"]
-            foot.append(f'<a href="{repo_url}/compare/{older}...{tag}">Compare with {html.escape(older)}</a>')
+            older = releases[index + 1]
+            older_tag = older["tag"]
+            if release_repository(data, older) == release_repository(data, release):
+                foot.append(f'<a href="{release_repo_url}/compare/{older_tag}...{tag}">Compare with {html.escape(older_tag)}</a>')
+            else:
+                foot.append(f'<a href="{release_repo_url}/tree/{tag}">Browse source at {tag_html}</a>')
         else:
-            foot.append(f'<a href="{repo_url}/tree/{tag}">Browse source at {tag_html}</a>')
+            foot.append(f'<a href="{release_repo_url}/tree/{tag}">Browse source at {tag_html}</a>')
 
         entries.append(f"""      <li>
         <article class="entry" id="{slug}" aria-labelledby="{slug}-title">
           <div class="entry-head">
             <h2 id="{slug}-title"><a href="#{slug}">{html.escape(release['version'])}</a></h2>
-            <div class="meta">{latest}<time datetime="{release['published_at']}">{pretty}</time><span class="badge">Hyprland {html.escape(release['hyprland'])}</span><code>{tag_html}</code></div>
+            <div class="meta">{latest}<time datetime="{release['published_at']}">{pretty}</time>{platform}<code>{tag_html}</code></div>
           </div>
-          <p class="headline">{inline(release['headline'], repo_url)}</p>
-{render_sections(release['sections'], repo_url, 10)}
+          <p class="headline">{inline(release['headline'], release_repo_url)}</p>
+{render_sections(release['sections'], release_repo_url, 10)}
           <div class="entry-foot">{''.join(foot)}</div>
         </article>
       </li>""")
@@ -201,7 +224,10 @@ def load_json_stream(text):
 def verify_github(data, source):
     text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
     published = {r["tag_name"]: r for r in load_json_stream(text) if not r.get("draft")}
-    ours = {r["tag"]: r for r in data["releases"]}
+    ours = {
+        r["tag"]: r for r in data["releases"]
+        if release_repository(data, r) == data["repository"]
+    }
     problems = []
     for tag in sorted(set(published) - set(ours)):
         problems.append(f"missing from releases.json: {tag} (published {published[tag]['published_at']})")
@@ -215,7 +241,7 @@ def verify_github(data, source):
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:
-        print(f"ok: {len(ours)} releases match GitHub tags and published_at timestamps")
+        print(f"ok: {len(ours)} {data['repository']} releases match GitHub tags and published_at timestamps")
     return not problems
 
 

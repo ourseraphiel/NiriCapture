@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Changelog · HyprCapture</title>
-<meta name="description" content="Release history for HyprCapture, a screenshot and screen recording tool for Hyprland.">
+<title>Changelog · NiriCapture</title>
+<meta name="description" content="Release history for NiriCapture, a screenshot capture and annotation tool for the niri Wayland compositor.">
 <meta name="color-scheme" content="light dark">
-<link rel="canonical" href="https://gfhdhytghd.github.io/HyprCapture/">
-<meta property="og:title" content="HyprCapture changelog">
-<meta property="og:description" content="Release history for HyprCapture, a screenshot and screen recording tool for Hyprland.">
-<meta property="og:url" content="https://gfhdhytghd.github.io/HyprCapture/">
+<link rel="canonical" href="https://ourseraphiel.github.io/NiriCapture/">
+<meta property="og:title" content="NiriCapture changelog">
+<meta property="og:description" content="Release history for NiriCapture, a screenshot capture and annotation tool for the niri Wayland compositor.">
+<meta property="og:url" content="https://ourseraphiel.github.io/NiriCapture/">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2358a6ff'/%3E%3Cpath d='M9 12V9h3M20 9h3v3M23 20v3h-3M12 23H9v-3' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
@@ -164,13 +164,13 @@
 <header class="site">
   <div class="wrap hero">
     <p class="eyebrow">Changelog</p>
-    <h1>HyprCapture</h1>
-    <p class="lede">Release history of the HyprCapture screenshot and screen recording plugin for Hyprland. Each version tag names the plugin version followed by the Hyprland release it was built for.</p>
+    <h1>NiriCapture</h1>
+    <p class="lede">Release history of the NiriCapture screenshot capture and annotation tool for niri. Earlier entries cover the upstream HyprCapture releases for Hyprland.</p>
     <ul class="actions">
-      <li><a class="button primary" href="https://github.com/gfhdhytghd/HyprCapture/releases/tag/v0.7.0-v0.57.2">Latest: v0.7.0-v0.57.2</a></li>
-      <li><a class="button" href="https://github.com/gfhdhytghd/HyprCapture#installation">Installation</a></li>
-      <li><a class="button" href="https://github.com/gfhdhytghd/HyprCapture/releases">All GitHub releases</a></li>
-      <li><a class="button" href="https://github.com/gfhdhytghd/HyprCapture">Source code</a></li>
+      <li><a class="button primary" href="https://github.com/ourseraphiel/NiriCapture/releases/tag/v0.8.0">Latest: v0.8.0</a></li>
+      <li><a class="button" href="https://github.com/ourseraphiel/NiriCapture#build-and-install">Installation</a></li>
+      <li><a class="button" href="https://github.com/ourseraphiel/NiriCapture/releases">All GitHub releases</a></li>
+      <li><a class="button" href="https://github.com/ourseraphiel/NiriCapture">Source code</a></li>
     </ul>
   </div>
 </header>
@@ -178,6 +178,7 @@
   <nav class="toc" aria-labelledby="toc-title">
     <h2 id="toc-title">Versions</h2>
     <ol>
+      <li><a href="#v0-8-0">0.8.0 <span>2026-12-19</span></a></li>
       <li><a href="#v0-7-0-v0-57-2">0.7.0 <span>2026-11-24</span></a></li>
       <li><a href="#v0-6-0-v0-57-0">0.6.0 <span>2026-11-02</span></a></li>
       <li><a href="#v0-5-0-v0-57-0">0.5.0 <span>2026-10-29</span></a></li>
@@ -200,10 +201,44 @@
   <main id="changelog" tabindex="-1">
     <ol class="timeline" aria-label="Releases, newest first">
       <li>
+        <article class="entry" id="v0-8-0" aria-labelledby="v0-8-0-title">
+          <div class="entry-head">
+            <h2 id="v0-8-0-title"><a href="#v0-8-0">0.8.0</a></h2>
+            <div class="meta"><span class="badge latest">Latest</span><time datetime="2026-12-19T14:44:56Z">Dec 19, 2026</time><span class="badge">niri</span><code>v0.8.0</code></div>
+          </div>
+          <p class="headline">NiriCapture arrives for niri with safer saves and a native launcher</p>
+          <h3>New</h3>
+          <ul>
+            <li>Capture the focused output on niri with <code>niricapture-launch</code>, which uses <code>wlr-screencopy</code> to freeze the screen, defaults to region selection, and supports <code>--mode fullscreen</code> and <code>--editor</code>. The package installs <code>niricapture-launch</code>, <code>niricapture-ui</code>, and the OCR helper <code>hyprcapture-ocr</code>.</li>
+            <li>Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.</li>
+            <li>Configure the launcher with <code>$XDG_CONFIG_HOME/niricapture/config.ini</code>, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to <code>$XDG_STATE_HOME/niricapture/launcher.log</code> and summarised once in a desktop notification. A commented example is installed with the package.</li>
+            <li>Build a distributable release archive with <code>cmake --build build --target package</code>. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.</li>
+            <li>The installed UI is now <code>niricapture-ui</code> and layer namespaces are <code>niricapture-*</code>. Notifications identify as <code>NiriCapture</code>, and private runtime files use <code>niricapture-$UID</code>. Existing <code>hyprcapture/editor.ini</code> and <code>hyprcapture/last-settings.ini</code> files are read when the new <code>niricapture/</code> files are absent; writes go only to the new paths.</li>
+          </ul>
+          <h3>Fixed</h3>
+          <ul>
+            <li>The launcher forwards SIGTERM, SIGINT, and SIGHUP to the UI, sets a parent-death signal on the child, and cleans up its private runtime directory on exit. It also bounds the UI wait to ten minutes by default and bounds the total screencopy wait to five seconds.</li>
+            <li>Screenshots are written atomically through a temporary file in the destination directory. Write, flush, fsync, and close errors are checked, existing files are never overwritten, filename collisions retry with a unique suffix, and the thumbnail&#x27;s open and delete actions target the file that was actually saved.</li>
+            <li>A failed save restores the overlay and shows a clear error instead of leaving the capture hidden. Escape cancels text editing, <code>confirm_before_capture</code> is honoured on region release, and the capture button is hidden while the editor is active.</li>
+            <li>Crosshair selection guides extend to the monitor edges, and the unused toolbar stylesheet arguments that produced a Qt runtime warning were removed.</li>
+          </ul>
+          <h3>Changed and removed</h3>
+          <ul>
+            <li>NiriCapture is a niri-only fork of HyprCapture. The Hyprland plugin, <code>hyprcapture-shot</code>, Hyprland notification backend, session-lock and Hymission plumbing, <code>hyprctl</code> fallbacks, recording and audio helpers, HDR/HEIC output, scrolling capture, window capture, fusion mode, OpenCV, and the old Nix/Arch/Omarchy packaging are removed. Screenshot output is always PNG.</li>
+            <li>The release tag scheme for NiriCapture is <code>v&lt;version&gt;</code> (starting with <code>v0.8.0</code>). Historical entries in the changelog remain linked to the upstream HyprCapture repository and their Hyprland-specific tags.</li>
+          </ul>
+          <h3>Compatibility</h3>
+          <ul>
+            <li>Requires a running niri session with <code>wlr-screencopy</code>; runtime tools include <code>wl-clipboard</code> for clipboard output, <code>libnotify</code> for notifications, and a desktop notification daemon. The release archive is dynamically linked against the system Qt 6, LayerShellQt, GLib/GIO, OpenSSL, ICU, Wayland, and C++ runtime libraries rather than bundling them.</li>
+          </ul>
+          <div class="entry-foot"><a href="https://github.com/ourseraphiel/NiriCapture/releases/tag/v0.8.0">Release notes for v0.8.0 on GitHub</a><a href="https://github.com/ourseraphiel/NiriCapture/tree/v0.8.0">Browse source at v0.8.0</a></div>
+        </article>
+      </li>
+      <li>
         <article class="entry" id="v0-7-0-v0-57-2" aria-labelledby="v0-7-0-v0-57-2-title">
           <div class="entry-head">
             <h2 id="v0-7-0-v0-57-2-title"><a href="#v0-7-0-v0-57-2">0.7.0</a></h2>
-            <div class="meta"><span class="badge latest">Latest</span><time datetime="2026-11-24T15:20:32Z">Nov 24, 2026</time><span class="badge">Hyprland 0.57.2</span><code>v0.7.0-v0.57.2</code></div>
+            <div class="meta"><time datetime="2026-11-24T15:20:32Z">Nov 24, 2026</time><span class="badge">Hyprland 0.57.2</span><code>v0.7.0-v0.57.2</code></div>
           </div>
           <p class="headline">Live Text OCR, scriptable screenshots, and more reliable recording</p>
           <h3>New</h3>
@@ -631,8 +666,8 @@
 </div>
 <footer class="site">
   <div class="wrap">
-    <p>Dates are the GitHub release publication dates in UTC. Hyprland plugins are ABI-sensitive, so build HyprCapture against the same Hyprland version you run.</p>
-    <p>Generated from <a href="https://github.com/gfhdhytghd/HyprCapture/blob/master/docs/changelog/releases.json"><code>docs/changelog/releases.json</code></a>.</p>
+    <p>Dates are the GitHub release publication dates in UTC. NiriCapture releases target niri; earlier entries document upstream HyprCapture releases built for a matching Hyprland version.</p>
+    <p>Generated from <a href="https://github.com/ourseraphiel/NiriCapture/blob/niri-port/docs/changelog/releases.json"><code>docs/changelog/releases.json</code></a>.</p>
   </div>
 </footer>
 </body>

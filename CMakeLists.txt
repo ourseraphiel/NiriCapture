@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.19)
-project(NiriCapture VERSION "0.7.0")
+project(NiriCapture VERSION "0.8.0")
+
+# Keep archived directories world-readable/traversable regardless of umask.
+set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+  OWNER_READ OWNER_WRITE OWNER_EXECUTE
+  GROUP_READ GROUP_EXECUTE
+  WORLD_READ WORLD_EXECUTE)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -250,6 +256,7 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS hyprcapture-ui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES LICENSE examples/config.ini DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/niricapture)
 
 # Every annotation editor surface shares the same OCR display/input layer.
 add_library(hyprcapture-live-text STATIC src/ui/live_text_layer.cpp src/ui/live_text_layout.cpp
@@ -273,4 +280,22 @@ foreach(ocr_editor_target IN LISTS ocr_editor_targets)
     target_link_libraries(${ocr_editor_target} PRIVATE hyprcapture-live-text)
   endif()
 endforeach()
+
+# Release archive: `cmake --build <build-dir> --target package`.
+set(CPACK_PACKAGE_NAME "NiriCapture")
+set(CPACK_PACKAGE_VENDOR "NiriCapture contributors")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+  "Screenshot capture and annotation for the niri Wayland compositor")
+set(CPACK_PACKAGE_DESCRIPTION
+  "NiriCapture is a fork of HyprCapture adapted from Hyprland to niri. The archive contains the launcher, Qt overlay/editor, OCR helper, GPL license and example configuration.")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/ourseraphiel/NiriCapture")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_GENERATOR "TGZ")
+set(CPACK_PACKAGE_FILE_NAME "niricapture-${PROJECT_VERSION}-linux-${CMAKE_SYSTEM_PROCESSOR}")
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+set(CPACK_STRIP_FILES TRUE)
+set(CPACK_PACKAGE_CHECKSUM "SHA256")
+set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/package")
+include(CPack)
 

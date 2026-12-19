@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Changelog · {{PROJECT}}</title>
-<meta name="description" content="Release history for {{PROJECT}}, a screenshot and screen recording tool for Hyprland.">
+<meta name="description" content="Release history for {{PROJECT}}, a screenshot capture and annotation tool for the niri Wayland compositor.">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="{{SITE_URL}}">
 <meta property="og:title" content="{{PROJECT}} changelog">
-<meta property="og:description" content="Release history for {{PROJECT}}, a screenshot and screen recording tool for Hyprland.">
+<meta property="og:description" content="Release history for {{PROJECT}}, a screenshot capture and annotation tool for the niri Wayland compositor.">
 <meta property="og:url" content="{{SITE_URL}}">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2358a6ff'/%3E%3Cpath d='M9 12V9h3M20 9h3v3M23 20v3h-3M12 23H9v-3' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
@@ -165,10 +165,10 @@
   <div class="wrap hero">
     <p class="eyebrow">Changelog</p>
     <h1>{{PROJECT}}</h1>
-    <p class="lede">Release history of the {{PROJECT}} screenshot and screen recording plugin for Hyprland. Each version tag names the plugin version followed by the Hyprland release it was built for.</p>
+    <p class="lede">Release history of the {{PROJECT}} screenshot capture and annotation tool for niri. Earlier entries cover the upstream HyprCapture releases for Hyprland.</p>
     <ul class="actions">
       <li><a class="button primary" href="{{LATEST_URL}}">Latest: {{LATEST_TAG}}</a></li>
-      <li><a class="button" href="{{REPO_URL}}#installation">Installation</a></li>
+      <li><a class="button" href="{{REPO_URL}}#build-and-install">Installation</a></li>
       <li><a class="button" href="{{REPO_URL}}/releases">All GitHub releases</a></li>
       <li><a class="button" href="{{REPO_URL}}">Source code</a></li>
     </ul>
@@ -189,8 +189,8 @@
 </div>
 <footer class="site">
   <div class="wrap">
-    <p>Dates are the GitHub release publication dates in UTC. Hyprland plugins are ABI-sensitive, so build HyprCapture against the same Hyprland version you run.</p>
-    <p>Generated from <a href="{{REPO_URL}}/blob/master/docs/changelog/releases.json"><code>docs/changelog/releases.json</code></a>.</p>
+    <p>Dates are the GitHub release publication dates in UTC. NiriCapture releases target niri; earlier entries document upstream HyprCapture releases built for a matching Hyprland version.</p>
+    <p>Generated from <a href="{{REPO_URL}}/blob/niri-port/docs/changelog/releases.json"><code>docs/changelog/releases.json</code></a>.</p>
   </div>
 </footer>
 </body>
