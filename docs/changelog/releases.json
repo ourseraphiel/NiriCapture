@@ -13,7 +13,7 @@
         {
           "title": "New",
           "items": [
-            "Capture the focused output on niri with `niricapture-launch`, which uses `wlr-screencopy` to freeze the screen, defaults to region selection, and supports `--mode fullscreen` and `--editor`. The package installs `niricapture-launch`, `niricapture-ui`, and the OCR helper `hyprcapture-ocr`.",
+            "Capture the focused output on niri with `niricapture-launch`, which uses `wlr-screencopy` to freeze the screen, defaults to region selection, and supports `--mode fullscreen` and `--editor`. The package installs `niricapture-launch`, `niricapture-ui`, and the OCR helper `niricapture-ocr`.",
             "Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.",
             "Configure the launcher with `$XDG_CONFIG_HOME/niricapture/config.ini`, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to `$XDG_STATE_HOME/niricapture/launcher.log` and summarised once in a desktop notification. A commented example is installed with the package.",
             "Build a distributable release archive with `cmake --build build --target package`. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.",

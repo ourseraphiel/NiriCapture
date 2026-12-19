@@ -276,7 +276,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='ocr-http-') as folder:
                 check([(f, flag) for p, f, flag in server.word_requests if p == path] == [(fmt, True), (fmt, False)], 'same format retried once without optional parameter')
                 before = len(server.requests)
                 check(client.call(server, path)['text'] == 'hello' and len(server.requests) == before + 1, 'rejection remembered in memory for both formats')
-        cache_file = client.cache / 'hyprcapture/ocr-api-format.json'
+        cache_file = client.cache / 'niricapture/ocr-api-format.json'
         entries = json.loads(cache_file.read_text())
         check(stat.S_IMODE(cache_file.stat().st_mode) == 0o600, 'cache file 0600')
         for server, fmt in ((a, 'simple'), (b, 'paddlex')):
@@ -361,6 +361,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='ocr-http-') as folder:
                 check(not directory.exists(), 'private request directory removed')
         check(not a.errors and not b.errors, 'all server-side assertions passed')
         # CLI cache tools and forced probes share the production cache/engine.
+        check(Path(CLI).name == 'niricapture-ocr', 'OCR helper installed as niricapture-ocr')
         cli_env = {**os.environ, 'XDG_CACHE_HOME': str(client.cache), 'XDG_RUNTIME_DIR': str(root)}
         def cli(*args, server=None, env=None, expected=0):
             if server:
@@ -373,12 +374,15 @@ with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='ocr-http-') as folder:
             check(process.returncode == expected, f'CLI exit: {output} {error}')
             check(KEY not in output + error, 'key absent from CLI output')
             check(KEY not in '\0'.join([CLI, *args]), 'key absent from CLI argv')
+            if expected:
+                check(error.startswith('niricapture-ocr: ') and 'hyprcapture-ocr' not in error, 'CLI errors use niricapture-ocr')
             if server:
                 check(not server.errors, str(server.errors))
                 server.expected_png = PNG
             return output
         for args in [('--help',), ('cache', '--help'), ('cache', 'show', '--help'), ('cache', 'clear', '--help'), ('probe', '--help')]:
-            check('Usage:' in cli(*args), 'CLI help')
+            output = cli(*args)
+            check('Usage:' in output and 'niricapture-ocr' in output and 'hyprcapture-ocr' not in output, 'CLI help uses niricapture-ocr')
         for args in [(), ('cache',), ('cache', 'unknown'), ('probe', '--url'), ('cache', 'show', '--key-file', 'x')]:
             cli(*args, expected=64)
         show = cli('cache', 'show', '--url', f'http://127.0.0.1:{a.server_port}/reject-field')

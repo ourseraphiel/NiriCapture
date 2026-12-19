@@ -15,7 +15,7 @@ set_target_properties(hyprcapture-ocr PROPERTIES POSITION_INDEPENDENT_CODE ON AU
 target_include_directories(hyprcapture-ocr PUBLIC ${CMAKE_CURRENT_LIST_DIR}/../src)
 target_link_libraries(hyprcapture-ocr PUBLIC nlohmann_json::nlohmann_json OpenSSL::Crypto ICU::uc ICU::i18n)
 add_executable(hyprcapture-ocr-cli ${CMAKE_CURRENT_LIST_DIR}/../src/ocr/main.cpp)
-set_target_properties(hyprcapture-ocr-cli PROPERTIES OUTPUT_NAME hyprcapture-ocr AUTOMOC OFF)
+set_target_properties(hyprcapture-ocr-cli PROPERTIES OUTPUT_NAME niricapture-ocr AUTOMOC OFF)
 target_link_libraries(hyprcapture-ocr-cli PRIVATE hyprcapture-ocr)
 include(GNUInstallDirs)
 install(TARGETS hyprcapture-ocr-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -73,7 +73,7 @@ if(BUILD_TESTING)
       --ro-bind ${CMAKE_CURRENT_LIST_DIR}/../tests/ocr_api_http_test.py /ocr_api_http_test.py
       --ro-bind ${CMAKE_CURRENT_LIST_DIR}/../resources/ocr-probe.png /ocr-probe.png
       --setenv PATH /nix/store/ocr-system/bin
-      --chdir /nix/store/ocr-build ${HYPRCAPTURE_OCR_SYSTEM_PYTHON} -I /ocr_api_http_test.py /nix/store/ocr-build/hyprcapture-ocr-api-driver /nix/store/ocr-build/hyprcapture-ocr /ocr-probe.png)
+      --chdir /nix/store/ocr-build ${HYPRCAPTURE_OCR_SYSTEM_PYTHON} -I /ocr_api_http_test.py /nix/store/ocr-build/hyprcapture-ocr-api-driver /nix/store/ocr-build/niricapture-ocr /ocr-probe.png)
   else()
     add_test(NAME ocr-api-http COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_LIST_DIR}/../tests/ocr_api_http_test.py $<TARGET_FILE:hyprcapture-ocr-api-driver> $<TARGET_FILE:hyprcapture-ocr-cli> ${CMAKE_CURRENT_LIST_DIR}/../resources/ocr-probe.png)
   endif()

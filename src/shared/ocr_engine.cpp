@@ -173,7 +173,7 @@ struct PrivateDirectory {
             if (*runtime == '/' && lstat(runtime, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0077))
                 base = runtime;
         }
-        auto pattern = base + "/hyprcapture-ocr-XXXXXX";
+        auto pattern = base + "/niricapture-ocr-XXXXXX";
         if (!mkdtemp(pattern.data())) return false;
         path = pattern;
         return true;

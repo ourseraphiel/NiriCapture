@@ -324,7 +324,7 @@ void apiParser() {
 void apiCache() {
     Temp root;
     Env cacheEnv("XDG_CACHE_HOME", root.path.string());
-    const auto cacheFile = root.path / "hyprcapture/ocr-api-format.json";
+    const auto cacheFile = root.path / "niricapture/ocr-api-format.json";
     const auto image = root.path / "probe.png"; write(image, "sample");
     std::int64_t now = 1800000000;
     for (bool official : {false, true}) {

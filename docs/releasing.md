@@ -39,7 +39,7 @@ The archive has a versioned top-level directory and contains:
 ```text
 usr/bin/niricapture-launch
 usr/bin/niricapture-ui
-usr/bin/hyprcapture-ocr
+usr/bin/niricapture-ocr
 usr/share/doc/niricapture/LICENSE
 usr/share/doc/niricapture/config.ini
 ```
@@ -60,9 +60,9 @@ tar -xzf build/package/niricapture-0.8.0-linux-x86_64.tar.gz -C "$stage"
 root="$stage/niricapture-0.8.0-linux-x86_64"
 "$root/usr/bin/niricapture-launch" --help
 QT_QPA_PLATFORM=offscreen "$root/usr/bin/niricapture-ui" --help
-"$root/usr/bin/hyprcapture-ocr" --help
+"$root/usr/bin/niricapture-ocr" --help
 if ldd "$root/usr/bin/niricapture-launch" "$root/usr/bin/niricapture-ui" \
-    "$root/usr/bin/hyprcapture-ocr" | grep -q 'not found'; then
+    "$root/usr/bin/niricapture-ocr" | grep -q 'not found'; then
   exit 1
 fi
 python3 tests/launcher_discovery_test.py \

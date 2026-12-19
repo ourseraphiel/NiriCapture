@@ -249,8 +249,8 @@ share one `ocr_timeout` budget.
 Cancellation kills the active curl process group.
 
 Success caches the request format in the helper process and in
-`$XDG_CACHE_HOME/hyprcapture/ocr-api-format.json` (default
-`~/.cache/hyprcapture/ocr-api-format.json`). This owner-only 0600 file maps the
+`$XDG_CACHE_HOME/niricapture/ocr-api-format.json` (default
+`~/.cache/niricapture/ocr-api-format.json`). This owner-only 0600 file maps the
 SHA-256 of the exact URL to `"simple"` or `"paddlex"`; an optional sibling key
 `"<hash>:no_word_box": {"recorded_at": 1800000000}` remembers a rejected optional
 field for the cached format, with its Unix timestamp in seconds. It expires
@@ -281,17 +281,17 @@ No proxy settings are added or changed.
 
 ### Cache commands and immediate probes
 
-`hyprcapture-ocr` is a Qt-free companion installed beside the capture helper by
+`niricapture-ocr` is a Qt-free companion installed beside the capture helper by
 CMake and the Omarchy recipe. It manages both the detected request format
 and the 24-hour rejected-parameter flag in the cache file described above.
 
 ```sh
-hyprcapture-ocr cache show
-hyprcapture-ocr cache show --url http://ocr.example.lan:8008/ocr
-hyprcapture-ocr cache clear
-hyprcapture-ocr cache clear --url http://ocr.example.lan:8008/ocr
-hyprcapture-ocr probe
-hyprcapture-ocr probe --url http://ocr.example.lan:8008/ocr --key-file /private/ocr-key
+niricapture-ocr cache show
+niricapture-ocr cache show --url http://ocr.example.lan:8008/ocr
+niricapture-ocr cache clear
+niricapture-ocr cache clear --url http://ocr.example.lan:8008/ocr
+niricapture-ocr probe
+niricapture-ocr probe --url http://ocr.example.lan:8008/ocr --key-file /private/ocr-key
 ```
 
 - `cache show` prints short URL hashes, detected formats, the word-box parameter
@@ -313,8 +313,8 @@ hyprcapture-ocr probe --url http://ocr.example.lan:8008/ocr --key-file /private/
   return a short reason and a nonzero status. The format cache keeps its normal
   invalidation rules; only rejected-parameter flags expire automatically.
 
-After changing or upgrading your OCR server, run `hyprcapture-ocr cache clear`
-or `hyprcapture-ocr probe` to re-test immediately.
+After changing or upgrading your OCR server, run `niricapture-ocr cache clear`
+or `niricapture-ocr probe` to re-test immediately.
 
 ### Custom commands
 

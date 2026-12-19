@@ -63,7 +63,7 @@ class Cache {
         if (const char* value = std::getenv("XDG_CACHE_HOME"); value && *value) base = value;
         else if (const char* home = std::getenv("HOME")) base = std::filesystem::path(home) / ".cache";
         if (!base.is_absolute()) return;
-        location = (base / "hyprcapture").string();
+        location = (base / "niricapture").string();
         std::error_code ec;
         std::filesystem::create_directories(base, ec);
         if (ec) return;
