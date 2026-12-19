@@ -98,8 +98,12 @@ namespaces, and that no overlay or launcher process remains after exit.
    git tag -a v0.8.0 -m "NiriCapture 0.8.0"
    ```
 
-5. Publishing requires explicit approval: push the branch and tag to `origin`
-   only, create the GitHub release, copy its exact UTC `published_at` into
-   `releases.json`, regenerate `docs/index.html`, and run
-   `docs/changelog/build.py --verify-github -` against
-   `ourseraphiel/NiriCapture`. Never force-push.
+5. Publishing requires explicit approval. The changelog site is intentionally
+   not deployed from `niri-port` yet: `.github/workflows/pages.yml` currently
+   triggers on `master`. Switch that branch trigger back to `niri-port` when the
+   release is published (the site deploys only for `docs/**` or workflow changes
+   on that branch, or a manual dispatch; pushing a tag does not trigger it).
+   Then push the branch and tag to `origin` only, create the GitHub release,
+   copy its exact UTC `published_at` into `releases.json`, regenerate
+   `docs/index.html`, and run `docs/changelog/build.py --verify-github -`
+   against `ourseraphiel/NiriCapture`. Never force-push.
