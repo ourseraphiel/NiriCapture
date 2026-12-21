@@ -24,11 +24,30 @@ Screenshots with quick annotation are an essential desktop utility. NiriCapture 
 - Desktop pinning, save-to-file, and Wayland clipboard output, with `wl-copy` when available and a Qt clipboard fallback
 - Result thumbnail with open, open with, copy file or image, save, show in folder, delete when allowed, and close actions, plus a quick copy/save row, drag-to-file support, and swipe gestures
 - Raster image watermarks (for example PNG or JPG) or built-in presets; external SVG watermark files are ignored
-- OCR engine support in the editor (Tesseract, PaddleOCR CLI/HTTP API, or a custom command); see [OCR](#ocr) for the current launcher limitation
+- OCR engine support in the editor (Tesseract, PaddleOCR CLI/HTTP API, or a custom command); off by default, see [OCR](#ocr)
 - UI translations for English, Simplified and Traditional Chinese, Japanese, German, French, Spanish, and Korean
 - Optional launcher configuration file
 
 Current niri limitations: the launcher requires exactly one niri output; window capture, video/animation recording, HDR output, scrolling screenshots, and compositor plugin integration are not supported. Output is always PNG.
+
+## What works and what doesn't
+
+NiriCapture is early software. It has only been run on a single 1920x1080 monitor at scale 1.
+
+**Works on that setup:** region and fullscreen capture, the annotation editor, saving to PNG, clipboard output, and the result thumbnail.
+
+**Does not work:**
+
+- More than one monitor: the launcher stops unless niri reports exactly one output.
+- Window capture, recording, HDR, scrolling screenshots, and fusion mode. These depended on Hyprland and were removed.
+- Capturing the mouse cursor.
+
+**Not verified:**
+
+- Fractional or other display scales, and other resolutions.
+- OCR with a real Tesseract or PaddleOCR install: the live OCR tests are skipped when the engines are not installed.
+
+**Known test failures:** two cases in `annotation-editor` (palette width controls, and moving or resizing a text box) fail, and `pinned-image` fails intermittently.
 
 ## Requirements
 
@@ -175,6 +194,15 @@ Supported keys:
 | `notification_title_template` | `Screenshot captured` | `strftime` plus `{mode}`, `{window_class}`, `{window_title}`, `{filename}`, `{path}`. |
 | `notification_body_template` | `Saved {filename} ({window_title})` | Same placeholders. |
 
+| `ocr_mode` | `off` | `off`, `capture`, `text_layer`, `both`. |
+| `ocr_engine` | `tesseract` | `tesseract`, `paddleocr`, `command`. |
+| `ocr_languages` | `eng+chi_sim` | Languages passed to the engine. |
+| `ocr_command` | empty | Command line for `ocr_engine = command`. |
+| `ocr_output` | `text` | `text` or `json`, for `ocr_engine = command`. |
+| `ocr_timeout` | `30` | Seconds, `1..86400`. |
+| `ocr_api_url` | empty | PaddleOCR HTTP endpoint. Screenshot content is sent to this server. |
+| `ocr_api_key` | empty | API key for that endpoint. Stored in plain text in the config file. |
+
 Keys for options not exposed by the niri build (`include_cursor`, `notification_backend`, window and fusion options, HDR, recording, and scrolling capture) log a warning and are ignored; a bad config never stops a capture.
 
 Config warnings go to:
@@ -193,9 +221,7 @@ If any warning occurred, one summary desktop notification is shown after the UI 
 
 ## OCR
 
-The annotation editor includes a Live Text/OCR tool in `niricapture-ui`. OCR uses external programs (Tesseract, PaddleOCR CLI or HTTP API, or a custom command), and `niricapture-ocr` provides probe and cache maintenance commands. OCR is configured with the `niricapture-ui` options `--ocr-mode`, `--ocr-engine`, `--ocr-languages`, `--ocr-command`, `--ocr-output`, `--ocr-timeout`, `--ocr-api-url`, and `--ocr-api-key`. See [`docs/ocr.md`](docs/ocr.md) for engine setup, output formats, and tests.
-
-Current launcher limitation: `niricapture-launch` has no OCR options. Its session JSON replaces the UI's default OCR settings with the launcher's defaults, including `ocr-mode = off`. OCR-related `ocr_*` keys in `config.ini` are treated as unknown and logged as warnings. The `niricapture-ui --ocr-*` options therefore take effect only when invoking `niricapture-ui` directly without a valid launcher session JSON.
+The annotation editor includes a Live Text/OCR tool in `niricapture-ui`. OCR uses external programs (Tesseract, PaddleOCR CLI or HTTP API, or a custom command), and `niricapture-ocr` provides probe and cache maintenance commands. OCR is off by default. Turn it on with the `ocr_*` keys in `config.ini`, for example `ocr_mode = text_layer`. See [`docs/ocr.md`](docs/ocr.md) for engine setup, output formats, and tests.
 
 ## Development
 
