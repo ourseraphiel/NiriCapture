@@ -231,7 +231,15 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The maintained backlog is in [`docs/todo.md`](docs/todo.md).
+Repository layout:
+
+| Path | Contents |
+| --- | --- |
+| `src/` | `launcher`, `ui`, `ocr`, and `shared` code |
+| `tests/` | Test sources and data |
+| `cmake/`, `protocols/`, `resources/`, `scripts/` | Build modules, Wayland protocol, bundled resources, icon generator |
+| `assets/`, `translations/`, `examples/` | Icons, UI translations, example configuration |
+| `docs/` | [OCR](docs/ocr.md), [releasing](docs/releasing.md), [backlog](docs/todo.md), [code audit](docs/audit.md), changelog site |
 
 `niricapture-launch` requires an absolute `$XDG_RUNTIME_DIR` and writes the capture artifact and `session.json` under `$XDG_RUNTIME_DIR/niricapture-$UID` with owner-only permissions. The UI may keep other short-lived scratch files there too, or fall back to `/dev/shm/niricapture-$UID` and `/tmp/niricapture-$UID` when `$XDG_RUNTIME_DIR` is unavailable. Scratch files are owner-only.
 

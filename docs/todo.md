@@ -1,6 +1,6 @@
 # NiriCapture work backlog
 
-This is the maintained backlog. The old root `todo.md` held three unowned one-line notes; they now live here with a status, an owner, and an order.
+This is the maintained backlog.
 
 Owner: maintainer unless a row says otherwise. Status values: planned, in progress, blocked, done. The order is the intended review order, not a release promise.
 

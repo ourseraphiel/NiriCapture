@@ -1,5 +1,7 @@
 # NiriCapture Codebase Audit
 
+> Note (2026-12-21): the stale Hyprland documents, `tools/hdr-latency/` and unused headers that some findings mention were removed, and this file moved from the repository root to `docs/audit.md`.
+
 - **Date:** 2026-12-14
 - **Tree audited:** branch `niri-port` at `70e7ef4` (includes the upstream/master merge)
 - **Type:** Read-only review. No source code was modified for this audit; this report is the only file added.
