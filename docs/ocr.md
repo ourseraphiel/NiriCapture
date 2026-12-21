@@ -2,7 +2,8 @@
 
 The annotation editor in `niricapture-ui` exposes **Live text (O)** for
 whole-image recognition. `text_layer` and `both` provide a selectable text layer;
-`capture` copies all text on one click. `niricapture-launch` has no OCR action.
+`capture` copies all text on one click. `niricapture-launch` has no separate OCR
+capture action; its configuration file sets the OCR defaults used by the editor.
 Recognition uses the captured SDR base image at physical resolution, without
 annotations, on a cancellable worker. Its private PNG is deleted before results
 are delivered and on cancellation. Closing the editor or turning the layer off
@@ -13,31 +14,48 @@ external programs synchronously; the UI runs it on a worker.
 
 ## Configuration
 
-Configure OCR with options passed to `niricapture-ui`:
+In launcher-driven captures, configure OCR once in
+`$XDG_CONFIG_HOME/niricapture/config.ini` (or
+`~/.config/niricapture/config.ini`). The launcher keys match the UI options:
 
-| Option | Default | Values |
-| --- | --- | --- |
-| `--ocr-mode` | `off` | `off`, `capture`, `text_layer`, `both` |
-| `--ocr-engine` | `tesseract` | `tesseract`, `paddleocr`, `command` |
-| `--ocr-languages` | `eng+chi_sim` | Nonempty, at most 4096 bytes, no NUL |
-| `--ocr-command` | empty | At most 65536 bytes, no NUL; required when running `command` |
-| `--ocr-output` | `text` | `text`, `json`; used only by `command` |
-| `--ocr-timeout` | `30` | Integer seconds, `1..86400` |
-| `--ocr-api-url` | empty | Full PaddleOCR HTTP endpoint; empty uses the CLI |
-| `--ocr-api-key` | empty | Optional API key for the PaddleOCR HTTP endpoint |
+| Launcher key | UI option | Default | Values |
+| --- | --- | --- | --- |
+| `ocr_mode` | `--ocr-mode` | `off` | `off`, `capture`, `text_layer`, `both` |
+| `ocr_engine` | `--ocr-engine` | `tesseract` | `tesseract`, `paddleocr`, `command` |
+| `ocr_languages` | `--ocr-languages` | `eng+chi_sim` | Nonempty, at most 4096 bytes, no NUL |
+| `ocr_command` | `--ocr-command` | empty | At most 65536 bytes, no NUL; required when running `command` |
+| `ocr_output` | `--ocr-output` | `text` | `text`, `json`; used only by `command` |
+| `ocr_timeout` | `--ocr-timeout` | `30` | Integer seconds, `1..86400` |
+| `ocr_api_url` | `--ocr-api-url` | empty | Full PaddleOCR HTTP endpoint; empty uses the CLI |
+| `ocr_api_key` | `--ocr-api-key` | empty | Optional API key for the PaddleOCR HTTP endpoint |
 
-`niricapture-ui` validates these options at startup. An invalid value, or a
-non-integer timeout, prints the command help and exits with status 1. The
-launcher configuration file has no OCR keys: `ocr_*` entries in
-`$XDG_CONFIG_HOME/niricapture/config.ini` are ignored as unknown keys and recorded
-as warnings in `$XDG_STATE_HOME/niricapture/launcher.log`.
+Each `ocr_*` key is validated when the config file is read. An invalid value,
+including a non-integer or out-of-range timeout, logs a warning naming the key
+and validation error, keeps the previous value (or the built-in default), and
+never echoes the `ocr_api_key` value. Warnings are written to stderr and
+`$XDG_STATE_HOME/niricapture/launcher.log` (or
+`~/.local/state/niricapture/launcher.log`) and summarised in one desktop
+notification after the UI exits. Lines containing NUL are rejected with a
+warning and ignored. Keys apply in file order, so a later valid value overrides
+an earlier one.
 
-`niricapture-launch` serializes the launcher defaults, including the default OCR
-settings, into the private session JSON passed to `niricapture-ui`. A valid
-session JSON replaces the UI's default OCR settings, so `--ocr-*` options only
-take effect for a direct `niricapture-ui` invocation without a valid session
-JSON. Launcher-driven sessions therefore use the default `off` OCR mode, and
-passing OCR options alongside a session JSON does not override it.
+`ocr_api_url` sends screenshot content to the configured PaddleOCR HTTP server
+when `ocr_engine = paddleocr`. Leave it empty to use the local `paddleocr` CLI,
+and only configure a server you trust.
+
+`niricapture-launch` serializes the resolved OCR values into the private
+`session.json` written with mode `0600` under
+`$XDG_RUNTIME_DIR/niricapture-$UID/capture-XXXXXX`. `niricapture-ui` reads and
+removes `session.json`; the launcher removes the session directory after the UI
+exits unless `--keep` is passed. Because the session contains `ocr_api_key` when
+configured, it stays owner-only and is never logged.
+
+`niricapture-ui` validates its `--ocr-*` options at startup. An invalid value, or
+a non-integer timeout, prints the command help and exits with status 1. Those
+options take effect only when invoking `niricapture-ui` directly without a valid
+session JSON. A valid session JSON replaces the UI's default OCR settings,
+including all eight fields, so `--ocr-*` options passed alongside a session JSON
+do not override the launcher configuration.
 
 `off` hides the editor tool and makes the engine API fail. `capture` copies
 `joinOcrText()` for the entire image; `text_layer` and `both` allow text selection
@@ -494,8 +512,9 @@ std::string joinOcrText(const std::vector<OcrResult>&);
 `results` or a nonempty `error`; its boolean conversion tests success. The
 standalone static target `hyprcapture-ocr` supplies the complete engine and
 process dependencies. The editor links this target through
-`hyprcapture-live-text`. `niricapture-launch` serializes OCR defaults into the
-session JSON and never runs an OCR process.
+`hyprcapture-live-text`. `niricapture-launch` serializes the resolved OCR
+settings from its configuration file into the session JSON and never runs an OCR
+process.
 
 ## Offline tests
 

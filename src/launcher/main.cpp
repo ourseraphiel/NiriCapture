@@ -999,6 +999,12 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
             assignString(defaults.watermarkWidth, value, key, false);
         } else if (key == "watermark_offset") {
             assignString(defaults.watermarkOffset, value, key, false);
+        } else if (key == "ocr_mode" || key == "ocr_engine" || key == "ocr_languages" ||
+                   key == "ocr_command" || key == "ocr_output" || key == "ocr_timeout" ||
+                   key == "ocr_api_url" || key == "ocr_api_key") {
+            std::string ocrError;
+            if (!hyprcapture::setOcrConfigValue(defaults.ocr, key, value, ocrError))
+                warn(std::string(key) + ": " + ocrError + "; keeping previous value");
         } else if (key == "include_cursor") {
             warn("include_cursor is not supported on niri; keeping it off");
         } else if (key == "remember_settings") {

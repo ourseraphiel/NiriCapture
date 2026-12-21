@@ -397,9 +397,15 @@ void configTests() {
     check(setOcrConfigValue(c, "ocr_api_url", "http://127.0.0.1/ocr", error), "API URL setting");
     check(setOcrConfigValue(c, "ocr_api_key", "secret", error), "API key setting");
     for (const auto* key : {"ocr_api_url", "ocr_api_key"}) {
-        check(!setOcrConfigValue(c, key, "bad\r\nheader", error), "API CRLF rejected");
-        check(!setOcrConfigValue(c, key, std::string_view("bad\0value",9), error), "API NUL rejected");
-        check(!setOcrConfigValue(c, key, std::string(65537,'x'), error), "API length limit");
+        const std::string secret = "NIRI_OCR_SECRET_9f3c";
+        check(!setOcrConfigValue(c, key, "bad\r\n" + secret, error), "API CRLF rejected");
+        check(error.find(secret) == std::string::npos && error.find("bad") == std::string::npos,
+              "API CRLF error does not echo value");
+        check(!setOcrConfigValue(c, key, std::string("bad") + '\0' + secret, error), "API NUL rejected");
+        check(error.find(secret) == std::string::npos, "API NUL error does not echo value");
+        check(!setOcrConfigValue(c, key, secret + std::string(65537, 'x'), error), "API length limit");
+        check(error.find(secret) == std::string::npos && error.find('x') == std::string::npos,
+              "API length error does not echo value");
     }
     OcrApiWarning apiWarning;
     check(apiWarning.update(c), "URL with command warns");
