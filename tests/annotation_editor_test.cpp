@@ -468,6 +468,14 @@ class AnnotationEditorTest final : public QObject {
         QCOMPARE(editor.resultImage(), source);
     }
 
+    // A spin box without arrows insets its text field by the styled border and
+    // padding only; a native arrow column would take much more than that.
+    static bool hasNoArrowColumn(const QSpinBox* spin, int horizontalPadding) {
+        const auto* edit = spin->findChild<QLineEdit*>();
+        return edit && spin->width() - edit->width() <= 2 * (horizontalPadding + 1) &&
+               edit->width() >= edit->fontMetrics().horizontalAdvance(spin->text());
+    }
+
     void paletteWidthControlsAndRendering() {
         AnnotationEditor editor;
         initialize(editor, image());
@@ -478,7 +486,7 @@ class AnnotationEditorTest final : public QObject {
         auto* plus = editor.findChild<QToolButton*>("annotationWidthIncrease");
         QVERIFY(spin && minus && plus);
         // No native arrows beside the custom -/+ buttons, and the value has room to render.
-        QCOMPARE(spin->findChild<QLineEdit*>()->width(), spin->width());
+        QVERIFY(hasNoArrowColumn(spin, 2));
         spin->setValue(4);
         QTest::mouseClick(plus, Qt::LeftButton); QCOMPARE(spin->value(), 5);
         QTest::mouseClick(minus, Qt::LeftButton); QCOMPARE(spin->value(), 4);
@@ -515,7 +523,7 @@ class AnnotationEditorTest final : public QObject {
         QVERIFY(panel->findChildren<QLabel*>().isEmpty());
         QCOMPARE(font->height(), size->height());
         QCOMPARE(color->height(), size->height());
-        QCOMPARE(size->findChild<QLineEdit*>()->width(), size->width());
+        QVERIFY(hasNoArrowColumn(size, 4));
         auto* controls = editor.findChild<QWidget*>("annotationTextControls");
         QVERIFY(controls && controls->isVisible());
         QCOMPARE(controls->parentWidget(), &editor);

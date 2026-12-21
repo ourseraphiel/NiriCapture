@@ -47,8 +47,6 @@ NiriCapture is early software. It has only been run on a single 1920x1080 monito
 - Fractional or other display scales, and other resolutions.
 - OCR with a real Tesseract or PaddleOCR install: the live OCR tests are skipped when the engines are not installed.
 
-**Known test failures:** two cases in `annotation-editor` (palette width controls, and moving or resizing a text box) fail, and `pinned-image` fails intermittently.
-
 ## Requirements
 
 Build dependencies:

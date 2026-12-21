@@ -744,7 +744,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F34 — Pre-existing test failures are environment-fragile assertions
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed, fixed 2026-12-21 (assertion relaxed to the intent; pinned-image runs without the desktop platform theme)
 - **Location:** `tests/annotation_editor_test.cpp:444, 481`; `tests/pinned_image_test.cpp:64`
 - **Problem:** Three subtests fail on this machine (Qt 6.12.1, offscreen):
   two assert a `QSpinBox`'s inner `QLineEdit` width equals the spinbox width
