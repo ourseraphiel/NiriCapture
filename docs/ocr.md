@@ -1,42 +1,62 @@
 # OCR engine layer
 
-The annotation editor exposes **Live text (O)** for whole-image recognition.
-`text_layer` and `both` provide a selectable text layer; `capture` copies all text
-on one click. No standalone Lua OCR action or capture-overlay toolbar button is
-registered. `shot` sessions hide the editor tool. Recognition uses the captured
-SDR base image at physical resolution, without annotations, on a cancellable
-worker. Its private PNG is deleted before results are delivered and on cancellation.
-Closing the editor or turning the layer off kills the engine process group.
+The annotation editor in `niricapture-ui` exposes **Live text (O)** for
+whole-image recognition. `text_layer` and `both` provide a selectable text layer;
+`capture` copies all text on one click. `niricapture-launch` has no OCR action.
+Recognition uses the captured SDR base image at physical resolution, without
+annotations, on a cancellable worker. Its private PNG is deleted before results
+are delivered and on cancellation. Closing the editor or turning the layer off
+kills the engine process group.
 
-HyprCapture does not link an OCR library. The shared engine is Qt-free and runs
-external programs synchronously; compositor and UI callers must use a worker.
+NiriCapture does not link an OCR library. The shared engine is Qt-free and runs
+external programs synchronously; the UI runs it on a worker.
 
 ## Configuration
 
-| Key | Default | Values |
+Configure OCR with options passed to `niricapture-ui`:
+
+| Option | Default | Values |
 | --- | --- | --- |
-| `ocr_mode` | `off` | `off`, `capture`, `text_layer`, `both` |
-| `ocr_engine` | `tesseract` | `tesseract`, `paddleocr`, `command` |
-| `ocr_languages` | `eng+chi_sim` | Nonempty, at most 4096 bytes, no NUL |
-| `ocr_command` | empty | At most 65536 bytes, no NUL; required when running `command` |
-| `ocr_output` | `text` | `text`, `json`; used only by `command` |
-| `ocr_timeout` | `30` | Integer seconds, `1..86400` |
-| `ocr_api_url` | empty | Full PaddleOCR HTTP endpoint; empty uses the CLI |
-| `ocr_api_key` | empty | Optional API key; stored in the Hyprland config in plain text |
+| `--ocr-mode` | `off` | `off`, `capture`, `text_layer`, `both` |
+| `--ocr-engine` | `tesseract` | `tesseract`, `paddleocr`, `command` |
+| `--ocr-languages` | `eng+chi_sim` | Nonempty, at most 4096 bytes, no NUL |
+| `--ocr-command` | empty | At most 65536 bytes, no NUL; required when running `command` |
+| `--ocr-output` | `text` | `text`, `json`; used only by `command` |
+| `--ocr-timeout` | `30` | Integer seconds, `1..86400` |
+| `--ocr-api-url` | empty | Full PaddleOCR HTTP endpoint; empty uses the CLI |
+| `--ocr-api-key` | empty | Optional API key for the PaddleOCR HTTP endpoint |
+
+`niricapture-ui` validates these options at startup. An invalid value, or a
+non-integer timeout, prints the command help and exits with status 1. The
+launcher configuration file has no OCR keys: `ocr_*` entries in
+`$XDG_CONFIG_HOME/niricapture/config.ini` are ignored as unknown keys and recorded
+as warnings in `$XDG_STATE_HOME/niricapture/launcher.log`.
+
+`niricapture-launch` serializes the launcher defaults, including the default OCR
+settings, into the private session JSON passed to `niricapture-ui`. A valid
+session JSON replaces the UI's default OCR settings, so `--ocr-*` options only
+take effect for a direct `niricapture-ui` invocation without a valid session
+JSON. Launcher-driven sessions therefore use the default `off` OCR mode, and
+passing OCR options alongside a session JSON does not override it.
 
 `off` hides the editor tool and makes the engine API fail. `capture` copies
 `joinOcrText()` for the entire image; `text_layer` and `both` allow text selection
-with polygons. A command returning plain `text` falls back to copying all text.
-The plugin warns once per configuration change; the editor supplies a fallback
-tooltip and a first-successful-click toast. Results are cached per base image.
+with polygons. A `command` engine configured with `--ocr-output text` falls back
+to copying all text in `text_layer` and `both` modes: the editor shows the
+tooltip `Copy all text (engine has no text positions)` and, after the first
+successful click, the toast `Engine has no text positions — copied all text`.
+A text layer that receives results without positions fails with
+`Text layer needs an engine with text positions`; empty results show
+`No text found`; OCR errors show an `OCR failed` notification. Results are cached per base image and
+cleared when the OCR configuration or source image changes.
 
-The agreed design does not specify numerical timeout or string limits. The
-implementation adds the defensive bounds above. OCR fields in old session JSON
-are optional and retain these defaults. Invalid present fields fail decoding.
+OCR fields in old session JSON are optional and retain these defaults. Invalid
+present fields fail decoding. `niricapture-ui` passes all eight values to the
+editor, and `encodeSessionJson` always writes all eight.
 
 ## Unified results
 
-With `ocr_engine=command` and `ocr_output=json`, stdout is JSON Lines:
+With `--ocr-engine command --ocr-output json`, stdout is JSON Lines:
 
 ```json
 {"text":"Hello OCR 123","poly":[[9,32],[198,32],[198,57],[9,57]],"conf":0.99,"level":"line"}
@@ -82,7 +102,7 @@ be an object; blank lines are errors. An empty stream means no recognition.
 CRLF and a final newline are accepted. On any malformed record, the parser
 returns no partial results and an error naming the line number.
 
-`command` with `ocr_output=text` preserves all stdout, including final newlines,
+`command` with `--ocr-output text` preserves all stdout, including final newlines,
 as one `OcrResult` with an empty polygon. This representation is permitted only
 for that adapter mode. `ocrSupportsTextLayer()` rejects such results. Text
 layer callers must check this predicate before using geometry.
@@ -127,7 +147,7 @@ and thresholding. Cached editor results retain the refined geometry.
 ### Tesseract
 
 ```text
-tesseract <png> stdout -l <ocr_languages> tsv
+tesseract <png> stdout -l <languages> tsv
 ```
 
 Install Tesseract and the selected tessdata packages, for example
@@ -163,7 +183,7 @@ PaddleOCR 3.4.0 verification. The engine disables MKLDNN by default, as required
 by the task card's command, to avoid the recorded oneDNN
 `ConvertPirAttribute2RuntimeAttribute` failure.
 
-`ocr_languages` uses Tesseract syntax; the specified PaddleOCR command has no
+`--ocr-languages` uses Tesseract syntax; the specified PaddleOCR command has no
 equivalent argument. This adapter uses the installed PaddleOCR default model.
 Use `command` and an explicit model/language option when a different model is
 needed. No automatic conversion of `eng+chi_sim` is attempted. Cold model loading
@@ -177,20 +197,18 @@ file, not a symlink, and no larger than 8 MiB.
 ## PaddleOCR HTTP API
 
 A persistent PaddleOCR service avoids loading the CLI models on every click.
-Install `curl` on the trusted PATH, then set the plugin options:
+Install `curl` on the trusted PATH, then configure the PaddleOCR engine for
+`niricapture-ui`:
 
-```lua
-ocr_engine = "paddleocr",
-ocr_api_url = "http://ocr.example.lan:8008/ocr",
-ocr_api_key = "",   -- optional
+```sh
+niricapture-ui --ocr-mode text_layer --ocr-engine paddleocr \
+  --ocr-api-url http://ocr.example.lan:8008/ocr
 ```
 
-Set these entries in the `plugin.hyprcapture` table passed to `hl.config`.
-The URL is a full endpoint.
-An empty URL retains the existing local CLI behavior. Other engines ignore both
-API settings and warn once per configuration change when the URL is nonempty.
-The key is stored in the Hyprland config in plain text. API settings accept up to
-65536 bytes each and reject NUL, CR and LF.
+Add `--ocr-api-key <key>` if the service requires a key. The URL is a full
+endpoint. An empty URL retains the local PaddleOCR CLI behavior. Other engines
+ignore both API settings. API requests pass the key to curl through stdin, never
+in argv; API settings accept up to 65536 bytes each and reject NUL, CR and LF.
 
 Both formats are detected automatically; there is no format option:
 
@@ -245,7 +263,7 @@ form parameters ignore extra fields; explicitly configured `extra="forbid"`
 form models can reject them (see the [FastAPI documentation](https://fastapi.tiangolo.com/tutorial/request-form-models/#forbid-extra-form-fields)).
 If that retry also mismatches, format detection continues. Each of two formats
 gets at most one parameter retry (four requests total). All probes
-share one `ocr_timeout` budget.
+share one `--ocr-timeout` budget.
 Cancellation kills the active curl process group.
 
 Success caches the request format in the helper process and in
@@ -273,8 +291,8 @@ API results have `level=line`. Empty results mean no recognition, not an error.
 The shared worker remains Qt-free. OpenSSL libcrypto supplies SHA-256 and base64.
 URL, headers and curl options travel through stdin; the official JSON body is a
 0600 file inside the existing 0700 OCR temporary directory and never an argv
-value. Files are removed after completion or cancellation. API settings also
-travel from the plugin to the helper through the private session JSON, not argv.
+value. Files are removed after completion or cancellation. Launcher-driven
+sessions carry OCR defaults in the private session JSON.
 HTTP is permitted for LAN services. HTTPS uses normal certificate verification;
 only HTTP/HTTPS protocols are enabled. Redirects are reported as HTTP errors.
 No proxy settings are added or changed.
@@ -282,15 +300,15 @@ No proxy settings are added or changed.
 ### Cache commands and immediate probes
 
 `niricapture-ocr` is a Qt-free companion installed beside the capture helper by
-CMake and the Omarchy recipe. It manages both the detected request format
-and the 24-hour rejected-parameter flag in the cache file described above.
+CMake. It manages both the detected request format and the 24-hour
+rejected-parameter flag in the cache file described above.
 
 ```sh
 niricapture-ocr cache show
 niricapture-ocr cache show --url http://ocr.example.lan:8008/ocr
 niricapture-ocr cache clear
 niricapture-ocr cache clear --url http://ocr.example.lan:8008/ocr
-niricapture-ocr probe
+niricapture-ocr probe --url http://ocr.example.lan:8008/ocr
 niricapture-ocr probe --url http://ocr.example.lan:8008/ocr --key-file /private/ocr-key
 ```
 
@@ -300,25 +318,25 @@ niricapture-ocr probe --url http://ocr.example.lan:8008/ocr --key-file /private/
 - `cache clear` atomically removes all entries under the existing cache lock.
   `--url` removes only that URL's format and rejection flag. It prints the
   removed hashes and succeeds even when there are no entries.
-- `probe` ignores both cached decisions and runs normal detection through the
-  real OCR worker on a built-in PNG reading "OCR 123". It prints the format,
-  observed word-box availability, line/word counts, and latency, then caches
-  the fresh successful result. "Not returned" covers servers that accept the
-  parameter but supply only lines; selection still uses proportional estimates.
-- Without `--url`, `probe` reads `plugin:hyprcapture:ocr_api_url`, `ocr_api_key`,
-  and `ocr_timeout` via `hyprctl getoption -j`. With `--url`, it uses that endpoint
-  and the default timeout. `--key-file` overrides the configured key and requires
-  a regular owned 0600 file. The key never appears in argv or command output.
+- `probe` requires `--url`; without it the command fails closed. It ignores both
+  cached decisions and runs normal detection through the real OCR worker on a
+  built-in PNG reading "OCR 123", using the PaddleOCR engine, `capture` mode,
+  and the default 30-second timeout. It prints the format, observed word-box
+  availability, line/word counts, and latency, then caches the fresh successful
+  result. "Not returned" covers servers that accept the parameter but supply
+  only lines; selection still uses proportional estimates.
+- `--key-file` is optional. It must name a regular owned 0600 file of at most
+  65536 bytes; the key never appears in argv or command output.
 - Each command accepts `--help`. Usage errors return 64; failed operations
   return a short reason and a nonzero status. The format cache keeps its normal
   invalidation rules; only rejected-parameter flags expire automatically.
 
 After changing or upgrading your OCR server, run `niricapture-ocr cache clear`
-or `niricapture-ocr probe` to re-test immediately.
+or `niricapture-ocr probe --url <url>` to re-test immediately.
 
 ### Custom commands
 
-Example configuration value (not a shell command):
+Example `--ocr-command` value (not a shell command):
 
 ```text
 /home/user/bin/recognize --input="{image}" --format=json
@@ -352,10 +370,11 @@ the filtered PATH; arbitrary environment variables and loader injections are
 not inherited.
 
 Commands run as argv. The existing fixed `supervised_process` shell supervisor
-reports the exit status even under Hyprland's `SA_NOCLDWAIT`; it does not evaluate
-the configured command as shell code. Child file creation uses umask 077. Stdin
-is `/dev/null` for CLI engines; HTTP mode reads its private curl config. Stdout is capped at 8 MiB; stderr is capped at 64 KiB. Timeout,
-output overflow, and completion terminate the process group, including ordinary
+reports the exit status even when the parent has `SA_NOCLDWAIT` set; it does not
+evaluate the configured command as shell code. Child file creation uses umask
+077. Stdin is `/dev/null` for CLI engines; HTTP mode reads its private curl
+config. Stdout is capped at 8 MiB; stderr is capped at 64 KiB. Timeout, output
+overflow, and completion terminate the process group, including ordinary
 descendants. As with other group-based supervision, a child that deliberately
 creates a new session is outside that group. Failures return no partial results.
 Process errors include the first stderr line, truncated to 1024 bytes.
@@ -471,17 +490,18 @@ OcrCopyResult ocrCopyText(const std::vector<OcrResult>&);
 std::string joinOcrText(const std::vector<OcrResult>&);
 ```
 
-`CaptureDefaults::ocr` carries all eight keys. `OcrResponse` contains `results` or
-a nonempty `error`; its boolean conversion tests success. The standalone static
-target `hyprcapture-ocr` supplies the complete engine and process dependencies.
-The editor links this target through `hyprcapture-live-text`. The compositor only
-forwards configuration and never runs an OCR process.
+`CaptureDefaults::ocr` carries all eight settings. `OcrResponse` contains
+`results` or a nonempty `error`; its boolean conversion tests success. The
+standalone static target `hyprcapture-ocr` supplies the complete engine and
+process dependencies. The editor links this target through
+`hyprcapture-live-text`. `niricapture-launch` serializes OCR defaults into the
+session JSON and never runs an OCR process.
 
 ## Offline tests
 
 The main CMake build registers seven deterministic suites and two live smoke
 checks. A smaller project uses the exact same library/test targets without Qt,
-Hyprland, audio, HDR downloads, or other engine-independent dependencies:
+audio, HDR downloads, or other engine-independent dependencies:
 
 ```sh
 env -u QT_IM_MODULE LANG=C.UTF-8 LC_ALL=C.UTF-8 capmem 8G cmake -S tests/ocr -B build-ocr

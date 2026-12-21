@@ -56,7 +56,7 @@ endif()
         output = result.stdout + result.stderr
         if expected:
             assert result.returncode != 0, output
-            assert "HyprCapture: missing required build dependencies:" in output, output
+            assert "NiriCapture: missing required build dependencies:" in output, output
             assert "See README.md: Dependencies." in output, output
             for value in expected:
                 assert value in output, output

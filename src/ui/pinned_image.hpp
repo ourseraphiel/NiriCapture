@@ -14,7 +14,7 @@ class QWidget;
 // logical coordinates. Without it, the image is fitted and centered.
 //
 // Source files are preserved by default. With consumePrivateRuntimeSource,
-// only a regular, user-owned image in HyprCapture's private runtime directory
+// only a regular, user-owned image in NiriCapture's private runtime directory
 // may be removed, and only after it has been successfully read into memory.
 // Invalid images and arbitrary user-supplied paths are never removed.
 QWidget* createPinnedImage(const QString& path,

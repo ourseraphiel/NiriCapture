@@ -107,7 +107,7 @@ QString installUiTranslations(const QString& language) {
         return selectedLanguage;
 
     // Qt's standard dialogs use their own contexts. Load the distro's optional
-    // qtbase catalog first, so HyprCapture's shared labels take precedence.
+    // qtbase catalog first, so NiriCapture's shared labels take precedence.
     auto* qtCatalog = new QTranslator(application);
     if (qtCatalog->load(QLocale(selectedLanguage), QStringLiteral("qtbase"), QStringLiteral("_"),
                         QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
@@ -127,7 +127,7 @@ QString installUiTranslations(const QString& language) {
 QString activeUiLanguage() { return selectedLanguage; }
 
 QString uiText(const char* sourceText) {
-    return QCoreApplication::translate("HyprCapture", sourceText);
+    return QCoreApplication::translate("NiriCapture", sourceText);
 }
 
 QString uiText(const QString& sourceText) {

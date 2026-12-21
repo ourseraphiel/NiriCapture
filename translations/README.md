@@ -10,7 +10,7 @@ legacy `HYPRCAPTURE_LANGUAGE` when the new variable is unset or automatic), then
 the system locale. Regional forms such as `de_DE` use their base language.
 `zh_Hant`, `zh_TW`, `zh_HK`, and `zh_MO` use Traditional Chinese; other Chinese
 forms use Simplified Chinese. Qt's installed `qtbase` translations are loaded
-when available to localize standard dialogs; HyprCapture labels are embedded and
+when available to localize standard dialogs; NiriCapture labels are embedded and
 require no runtime assets.
 
 Edit `ui_catalog.json`, then run `python3 translations/generate_catalog.py` to
@@ -22,6 +22,6 @@ Some shared annotation labels were adapted from the translations of
 [omarchy-screenshot](https://github.com/manateelazycat/omarchy-screenshot), commit
 `a9b857fb17dfe7b9ad73b0edec3554914e3079bc`, by manateelazycat and contributors.
 Those translations and this repository are licensed under GNU GPL version 3
-(see the repository's `LICENSE`). This adapted catalog adds HyprCapture-specific
+(see the repository's `LICENSE`). This adapted catalog adds NiriCapture-specific
 capture and editor labels and Korean translations. It does not include or claim
 complete support for all languages in the upstream catalog.

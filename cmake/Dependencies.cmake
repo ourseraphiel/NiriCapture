@@ -51,7 +51,7 @@ if(_hyprcapture_missing)
   list(REMOVE_DUPLICATES _hyprcapture_arch_packages)
   list(JOIN _hyprcapture_arch_packages " " _hyprcapture_arch_command)
   message(FATAL_ERROR
-    "HyprCapture: missing required build dependencies:${_hyprcapture_missing}\n\n"
+    "NiriCapture: missing required build dependencies:${_hyprcapture_missing}\n\n"
     "Arch Linux:\n  sudo pacman -Syu --needed ${_hyprcapture_arch_command}\n\n"
     "Other distributions: install the matching development packages.\n"
     "For a custom prefix, set CMAKE_PREFIX_PATH or PKG_CONFIG_PATH.\n"
