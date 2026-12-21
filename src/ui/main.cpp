@@ -428,10 +428,15 @@ int main(int argc, char** argv) {
     if (!sessionPath.isEmpty()) {
         QFile file(sessionPath);
         const bool loaded = hyprcapture::ui::isPrivateRuntimeFile(sessionPath, MAX_SESSION_JSON_BYTES) && file.open(QIODevice::ReadOnly);
-        if (loaded)
-            sessionJson = QString::fromUtf8(file.readAll());
+        // Read one byte past the limit so a file that grew after the check is rejected.
+        const QByteArray bytes = loaded ? file.read(MAX_SESSION_JSON_BYTES + 1) : QByteArray{};
         if (hyprcapture::ui::isPrivateRuntimePath(sessionPath))
             QFile::remove(sessionPath);
+        if (bytes.isEmpty() || bytes.size() > MAX_SESSION_JSON_BYTES) {
+            std::fprintf(stderr, "niricapture-ui: could not load the session file\n");
+            return 1;
+        }
+        sessionJson = QString::fromUtf8(bytes);
     }
     hyprcapture::ui::traceTiming(QStringLiteral("ui.session_loaded"));
 

@@ -350,14 +350,66 @@ bool runProcess(const std::vector<std::string>& arguments, std::string& output, 
         _exit(127);
     }
     close(descriptors[1]);
-    char    buffer[4096];
-    ssize_t count = 0;
-    while ((count = read(descriptors[0], buffer, sizeof(buffer))) > 0)
+    // `niri msg` answers with a few KiB at once. Bound both the wait and the
+    // size so a stuck or broken niri cannot stall the capture or exhaust memory.
+    constexpr auto        kTimeout = std::chrono::seconds(5);
+    constexpr std::size_t kMaxOutput = 1024 * 1024;
+    const auto            deadline = std::chrono::steady_clock::now() + kTimeout;
+    std::string           failure;
+    char                  buffer[4096];
+    while (true) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (remaining <= 0) {
+            failure = arguments[0] + " timed out";
+            break;
+        }
+        pollfd    descriptor{descriptors[0], POLLIN, 0};
+        const int ready = poll(&descriptor, 1, static_cast<int>(remaining));
+        if (ready == 0 || (ready < 0 && errno == EINTR))
+            continue;
+        if (ready < 0) {
+            failure = std::string("poll: ") + std::strerror(errno);
+            break;
+        }
+        const ssize_t count = read(descriptors[0], buffer, sizeof(buffer));
+        if (count == 0)
+            break;
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            failure = std::string("read: ") + std::strerror(errno);
+            break;
+        }
         output.append(buffer, static_cast<std::size_t>(count));
+        if (output.size() > kMaxOutput) {
+            failure = arguments[0] + " produced too much output";
+            break;
+        }
+    }
     close(descriptors[0]);
+    if (!failure.empty())
+        kill(pid, SIGKILL);
+
     int status = 0;
-    if (waitpid(pid, &status, 0) < 0) {
-        error = std::string("waitpid: ") + std::strerror(errno);
+    while (true) {
+        // A child that closed stdout may still be running: keep the deadline.
+        const pid_t reaped = waitpid(pid, &status, failure.empty() ? WNOHANG : 0);
+        if (reaped == pid)
+            break;
+        if (reaped < 0 && errno != EINTR) {
+            error = std::string("waitpid: ") + std::strerror(errno);
+            return false;
+        }
+        if (!failure.empty())
+            continue;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            failure = arguments[0] + " timed out";
+            kill(pid, SIGKILL);
+        } else
+            poll(nullptr, 0, 10);
+    }
+    if (!failure.empty()) {
+        error = failure;
         return false;
     }
     exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);

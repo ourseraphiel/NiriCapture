@@ -50,6 +50,15 @@ QString trustedExecutablePath(const QString& path) {
     return trusted ? QFile::decodeName(trusted->c_str()) : QString{};
 }
 
+// USER comes from the environment: only a plain name may become a path component.
+QString perUserProfileDirectory() {
+    const QString user = qEnvironmentVariable("USER");
+    if (user.isEmpty() || user == QLatin1String(".") || user == QLatin1String("..") || user.contains(QLatin1Char('/')) ||
+        user.contains(QLatin1Char(':')))
+        return {};
+    return QStringLiteral("/etc/profiles/per-user/%1/bin").arg(user);
+}
+
 QString trustedSystemProgramImpl(const QString& name) {
     QStringList directories;
 #ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
@@ -59,8 +68,8 @@ QString trustedSystemProgramImpl(const QString& name) {
         directories.append(QDir(home).filePath(QStringLiteral(".nix-profile/bin")));
     if (const auto bin = security::xdgNixProfileBinDirectory(); !bin.empty())
         directories.append(QFile::decodeName(bin.c_str()));
-    if (const QString user = qEnvironmentVariable("USER"); !user.isEmpty())
-        directories.append(QDir(QStringLiteral("/etc/profiles/per-user")).filePath(user + QStringLiteral("/bin")));
+    if (const QString directory = perUserProfileDirectory(); !directory.isEmpty())
+        directories.append(directory);
     directories.append({QStringLiteral("/run/current-system/sw/bin"), QStringLiteral("/nix/var/nix/profiles/default/bin")});
     directories.append({QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin"), QStringLiteral("/bin")});
     directories.removeDuplicates();
@@ -583,8 +592,8 @@ QProcessEnvironment trustedProcessEnvironment() {
         directories.append(QDir(home).filePath(QStringLiteral(".nix-profile/bin")));
     if (const auto bin = security::xdgNixProfileBinDirectory(); !bin.empty())
         directories.append(QFile::decodeName(bin.c_str()));
-    if (const QString user = qEnvironmentVariable("USER"); !user.isEmpty())
-        directories.append(QDir(QStringLiteral("/etc/profiles/per-user")).filePath(user + QStringLiteral("/bin")));
+    if (const QString directory = perUserProfileDirectory(); !directory.isEmpty())
+        directories.append(directory);
     directories.append({QStringLiteral("/run/current-system/sw/bin"), QStringLiteral("/nix/var/nix/profiles/default/bin")});
     directories.append({QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin"), QStringLiteral("/bin")});
     directories.removeDuplicates();

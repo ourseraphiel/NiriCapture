@@ -143,6 +143,13 @@ void testConfiguredTrustedBinDirectories() {
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     testXdgNixProfile();
+    {
+        const QByteArray user = qgetenv("USER");
+        qputenv("USER", "../../../tmp/hyprcapture-evil");
+        require(!hyprcapture::ui::trustedProcessEnvironment().value(QStringLiteral("PATH")).contains(QStringLiteral("..")),
+                "a USER with path separators never reaches the child PATH");
+        qputenv("USER", user);
+    }
 #ifdef NIRICAPTURE_TRUSTED_BIN_DIRS
     testConfiguredTrustedBinDirectories();
 #endif

@@ -210,7 +210,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F05 — `runProcess()` (`niri msg`) can hang forever, buffers unbounded output, mishandles `EINTR`
 
 - **Severity:** Medium
-- **Status:** Confirmed
+- **Status:** Confirmed; fixed 2026-12-21 (test `launcher-niri-query`)
 - **Location:** `src/launcher/main.cpp:316-355, 387-403`
 - **Problem:** The helper used for `niri msg --json outputs` and `focused-output`
   blocks reading stdout with no deadline and no size cap; a hung `niri` blocks the
@@ -244,7 +244,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F07 — UI silently falls back when the session file cannot be loaded, and deletes it anyway
 
 - **Severity:** Medium
-- **Status:** Confirmed fallthrough; downstream effect Potential
+- **Status:** Confirmed fallthrough; downstream effect Potential; fixed 2026-12-21 (test `session-file`)
 - **Location:** `src/ui/main.cpp:428-441`
 - **Problem:** If the private-runtime check or `open()` fails, `sessionJson` keeps the
   `--session-json` value (default `"{}"`) with no warning and no nonzero exit; the
@@ -393,7 +393,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F12 — Child `PATH` is assembled from unvalidated `$USER`/`$HOME`-derived directories
 
 - **Severity:** Medium
-- **Status:** Potential (requires attacker influence over the UI environment)
+- **Status:** Potential (requires attacker influence over the UI environment); fixed 2026-12-21 (test `hyprcapture-security-test`)
 - **Location:** `src/ui/clipboard_utils.cpp:43-68, 467-480`; consumed e.g. `src/ui/result_thumbnail.cpp:569-579`
 - **Problem:** `trustedSystemProgramImpl()` interpolates the raw `USER` env var into
   `/etc/profiles/per-user/<USER>/bin`, and `trustedProcessEnvironment()` builds the
