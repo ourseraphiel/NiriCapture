@@ -2414,7 +2414,7 @@ void CaptureOverlay::saveImage(const QImage& image,
                     result->clipboardPath, QStringLiteral("image/png"),
                     result->temporaryClipboardFile, result->restoreClipboardPath);
                 if (!copied)
-                    hyprcapture::ui::copyImageToClipboard(image);
+                    hyprcapture::ui::copyImageToClipboard(image, result->restoreClipboardPath);
             }
             if ((defaults.save && result->savedPath.isEmpty()) || !result->saveError.isEmpty()) {
                 overlay->m_finishing = false;

@@ -32,12 +32,13 @@ QString saveClipboardSnapshotData(const ClipboardSnapshotData& snapshot);
 bool saveClipboardSnapshotDataToPath(const ClipboardSnapshotData& snapshot, const QString& path);
 QString saveClipboardSnapshot();
 bool copyTextToClipboardDetached(const QString& text);
-bool copyImageToClipboard(const QImage& image);
+bool copyImageToClipboard(const QImage& image, const QString& snapshotPath = {});
 bool copyImageFileToClipboardDetached(const QString& path, const QString& mimeType = QStringLiteral("image/png"), bool removeAfterCopy = false,
                                       const QString& snapshotPath = {});
 bool copyFileUrlToClipboard(const QString& path, const QString& snapshotPath = {});
 bool copyPixmapToClipboard(const QPixmap& pixmap);
 void discardClipboardSnapshot(const QString& path);
-void restoreClipboardSnapshot(const QString& path);
+// False when the previous image could not be restored; the snapshot files are then kept.
+bool restoreClipboardSnapshot(const QString& path);
 
 } // namespace hyprcapture::ui

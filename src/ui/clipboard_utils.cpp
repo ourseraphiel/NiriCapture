@@ -796,15 +796,31 @@ bool copyTextToClipboardDetached(const QString& text) {
     return false;
 }
 
-bool copyImageToClipboard(const QImage& image) {
+bool copyImageToClipboard(const QImage& image, const QString& snapshotPath) {
     if (!imageWithinLimit(image, kMaxClipboardImageBytes))
         return false;
 
     const QByteArray bytes = pngBytes(image);
-    if (!bytes.isEmpty() && bytes.size() <= kMaxClipboardImageBytes && copyBytesWithWlCopy(bytes, QStringLiteral("image/png")))
-        return true;
+    if (bytes.isEmpty() || bytes.size() > kMaxClipboardImageBytes)
+        return copyImageToQtClipboard(image);
 
-    return copyImageToQtClipboard(image);
+    // Restore only replaces a selection it recognises, so every copy path has to record one.
+    const auto mimeType = QStringLiteral("image/png");
+    const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    if (copyBytesWithWlCopy(bytes, mimeType)) {
+        saveClipboardSelection(snapshotPath, mimeType, digest);
+        return true;
+    }
+
+    auto* clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return false;
+    auto* mime = new QMimeData;
+    mime->setImageData(image);
+    mime->setData(mimeType, bytes);
+    clipboard->setMimeData(mime);
+    saveClipboardSelection(snapshotPath, mimeType, digest);
+    return true;
 }
 
 bool copyImageFileToClipboardDetached(const QString& path, const QString& mimeType, bool removeAfterCopy, const QString& snapshotPath) {
@@ -870,27 +886,27 @@ void discardClipboardSnapshot(const QString& path) {
         QFile::remove(path);
 }
 
-void restoreClipboardSnapshot(const QString& path) {
+bool restoreClipboardSnapshot(const QString& path) {
     if (path.isEmpty())
-        return;
+        return true;
     if (!clipboardMatchesSnapshotSelection(path)) {
         discardClipboardSnapshot(path);
-        return;
+        return true;
     }
     QFile::remove(path + QStringLiteral(".selection"));
 
     QFile file(path);
     if (!privateRuntimeFileExists(path, kMaxClipboardSnapshotBytes) || !file.open(QIODevice::ReadOnly))
-        return;
+        return true;
 
     const auto doc = QJsonDocument::fromJson(file.readAll());
     if (!doc.isObject())
-        return;
+        return true;
 
     const auto obj = doc.object();
     if (obj.contains("empty") && !obj.value("empty").isBool()) {
         removeSnapshotFiles(obj, path);
-        return;
+        return true;
     }
 
     QString     text;
@@ -901,7 +917,7 @@ void restoreClipboardSnapshot(const QString& path) {
     if (!snapshotStringValue(obj, QStringLiteral("text"), text) || !snapshotStringValue(obj, QStringLiteral("html"), html) ||
         !snapshotUrlsValue(obj, urls) || !snapshotColorValue(obj, color) || !snapshotImageValue(obj, imagePath)) {
         removeSnapshotFiles(obj, path);
-        return;
+        return true;
     }
 
     if (obj.value("empty").toBool(false)) {
@@ -911,26 +927,32 @@ void restoreClipboardSnapshot(const QString& path) {
                 clipboard->clear();
         }
         removeSnapshotFiles(obj, path);
-        return;
+        return true;
     }
+
+    // Set when the saved image could not be handed back; its files are then kept.
+    bool imageLost = false;
+    const auto finish = [&] {
+        if (!imageLost)
+            removeSnapshotFiles(obj, path);
+        return !imageLost;
+    };
 
     if (!imagePath.isEmpty()) {
         QFile imageFile(imagePath);
         if (imageFile.open(QIODevice::ReadOnly) && imageFile.size() <= kMaxClipboardImageBytes &&
             copyBytesWithWlCopy(imageFile.readAll(), QStringLiteral("image/png"))) {
-            removeSnapshotFiles(obj, path);
-            return;
+            return finish();
         }
+        imageLost = true;
     }
 
     if (!text.isEmpty() && copyBytesWithWlCopy(text.toUtf8(), QStringLiteral("text/plain"))) {
-        removeSnapshotFiles(obj, path);
-        return;
+        return finish();
     }
 
     if (!html.isEmpty() && copyBytesWithWlCopy(html.toUtf8(), QStringLiteral("text/html"))) {
-        removeSnapshotFiles(obj, path);
-        return;
+        return finish();
     }
 
     if (!urls.isEmpty()) {
@@ -939,14 +961,13 @@ void restoreClipboardSnapshot(const QString& path) {
             uriList += url.toString() + QStringLiteral("\r\n");
         const QByteArray bytes = uriList.toUtf8();
         if (bytes.size() <= kMaxClipboardUrlBytes && copyBytesWithWlCopy(bytes, QStringLiteral("text/uri-list"))) {
-            removeSnapshotFiles(obj, path);
-            return;
+            return finish();
         }
     }
 
     auto* clipboard = QGuiApplication::clipboard();
     if (!clipboard)
-        return;
+        return false;
 
     auto* mime = new QMimeData;
     if (!text.isEmpty())
@@ -957,8 +978,10 @@ void restoreClipboardSnapshot(const QString& path) {
         mime->setUrls(urls);
     if (color.isValid())
         mime->setColorData(color);
+    if (imageLost)
+        mime->setImageData(QImage(imagePath));
     clipboard->setMimeData(mime);
-    removeSnapshotFiles(obj, path);
+    return finish();
 }
 
 } // namespace hyprcapture::ui

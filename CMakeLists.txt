@@ -228,6 +228,17 @@ if(BUILD_TESTING)
   target_link_libraries(hyprcapture-security-test PRIVATE Qt6::Core Qt6::Gui)
   add_test(NAME hyprcapture-security-test COMMAND hyprcapture-security-test)
 
+  add_executable(hyprcapture-clipboard-restore-test
+    tests/clipboard_restore_test.cpp
+    src/ui/clipboard_utils.cpp
+    src/shared/process_environment.cpp
+    src/shared/trusted_path.cpp
+  )
+  target_include_directories(hyprcapture-clipboard-restore-test PRIVATE src)
+  target_link_libraries(hyprcapture-clipboard-restore-test PRIVATE Qt6::Core Qt6::Gui)
+  add_test(NAME clipboard-restore COMMAND hyprcapture-clipboard-restore-test)
+  set_tests_properties(clipboard-restore PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
   add_executable(hyprcapture-process-environment-test
     tests/process_environment_test.cpp
     src/shared/process_environment.cpp

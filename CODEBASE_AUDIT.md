@@ -356,7 +356,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F10 — Clipboard snapshot-restore loses the user's original clipboard on two fallback paths
 
 - **Severity:** Medium
-- **Status:** Confirmed
+- **Status:** Confirmed, fixed 2026-12-21 (regression test `clipboard-restore`; not tried in a live session)
 - **Location:** `src/ui/clipboard_utils.cpp:276-307, 643-662, 727-733, 771-815`
 - **Problem:** The snapshot/restore feature (restore the pre-capture clipboard after
   the thumbnail closes) has two holes:

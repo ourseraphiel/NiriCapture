@@ -70,7 +70,7 @@ class ResultThumbnail final : public QWidget {
     void resetSwipe();
     void animateSwipeOut(SwipeAction action, bool finalizeAction);
     void deleteAndClose();
-    void restoreClipboard() const;
+    void restoreClipboard();
     void startCloseTimer(int timeoutMs);
 
     hyprcapture::CaptureDefaults m_defaults;

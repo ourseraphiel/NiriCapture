@@ -735,8 +735,10 @@ void ResultThumbnail::setOutputPath(const QString& path) {
     m_deleteButton->setVisible(canDeleteThumbnailPath(m_path, m_deleteRoot));
 }
 
-void ResultThumbnail::restoreClipboard() const {
-    hyprcapture::ui::restoreClipboardSnapshot(m_restoreClipboardPath);
+void ResultThumbnail::restoreClipboard() {
+    // Keep the files of a failed restore: closeEvent would otherwise delete them.
+    if (!hyprcapture::ui::restoreClipboardSnapshot(m_restoreClipboardPath))
+        m_restoreClipboardPath.clear();
 }
 
 void ResultThumbnail::startFileDrag() {
