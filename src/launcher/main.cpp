@@ -1007,8 +1007,6 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
                 warn(std::string(key) + ": " + ocrError + "; keeping previous value");
         } else if (key == "include_cursor") {
             warn("include_cursor is not supported on niri; keeping it off");
-        } else if (key == "remember_settings") {
-            warn("remember_settings is not supported on niri; keeping it off");
         } else if (key == "notification_backend") {
             warn("notification_backend is fixed to system on niri; ignoring");
         } else if (key == "screenshot_mode" || key == "show_hdr_control" || key == "screenshot_format" ||
@@ -1309,7 +1307,6 @@ int main(int argc, char** argv) {
     session.regionCaptureAvailable = true;
     session.defaults.mode = mode;
     session.defaults.inPlaceEditToolbar = options.editor;
-    session.defaults.rememberSettings = false;
     session.defaults.includeCursor = false;
 
     hyprcapture::MonitorInfo monitor;

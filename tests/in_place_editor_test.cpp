@@ -360,7 +360,6 @@ class InPlaceEditorTest final : public QObject {
         hyprcapture::CaptureDefaults defaults; defaults.mode=hyprcapture::CaptureMode::Fullscreen;
         defaults.ocr=fakeOcr(kOcrJson,{},"json","capture"); defaults.saveDir=output.path().toStdString();
         defaults.save=true; defaults.clipboard=true; defaults.showThumbnail=true;
-        defaults.rememberSettings=false;
         CaptureOverlay overlay(defaults,false,sessionJson(defaults, false));
         overlay.show(); overlay.beginInPlaceEdit();
         auto* editor=overlay.m_editor; QVERIFY(editor);
@@ -1323,7 +1322,7 @@ int editorLive(int argc,char** argv) {
     defaults.mode=hyprcapture::CaptureMode::Fullscreen;
     defaults.inPlaceEditToolbar=true;
     defaults.save=false;defaults.clipboard=false;defaults.showThumbnail=false;
-    defaults.screenshotNotification=false;defaults.rememberSettings=false;
+    defaults.screenshotNotification=false;
     hyprcapture::CaptureSession session;
     session.id="hdr-editor-live";session.defaults=defaults;
     hyprcapture::MonitorInfo monitor;

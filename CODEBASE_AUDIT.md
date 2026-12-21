@@ -822,7 +822,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F39 — Filename-template and config edges are handled, but `include_cursor`/`remember_settings` are dead surface
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; `remember_settings` removed 2026-12-21, `include_cursor` still open
 - **Location:** `src/launcher/main.cpp:993-995, 1187-1188`; `src/shared/config.hpp:42-45`; `src/ui/main.cpp:410`
 - **Problem:** `include_cursor` and `remember_settings` remain in defaults, the config
   example, and (for remember) a working UI flag, but the launcher warns they are

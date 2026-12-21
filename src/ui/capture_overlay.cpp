@@ -16,7 +16,6 @@
 #include "ui/clipboard_utils.hpp"
 #include "ui/color_mix.hpp"
 #include "ui/overlay_paint.hpp"
-#include "ui/remembered_settings.hpp"
 #include "ui/result_thumbnail.hpp"
 #include "ui/annotation_editor.hpp"
 #include "ui/i18n.hpp"
@@ -545,9 +544,6 @@ CaptureOverlay::CaptureOverlay(hyprcapture::CaptureDefaults defaults, bool quick
     if (!requestedLanguage.empty() && requestedLanguage != "auto" && requestedLanguage != "system")
         m_defaults.language = requestedLanguage;
     hyprcapture::ui::installUiTranslations(qString(m_defaults.language));
-    if (!m_quick && hyprcapture::ui::restoreSettings(m_defaults)) {
-        m_mode = m_defaults.mode;
-    }
     m_confirmBeforeCapture = m_defaults.confirmBeforeCapture && !m_defaults.inPlaceEditToolbar && !m_quick;
     traceTiming(QStringLiteral("parse_session"), parseTimer.elapsed());
 
@@ -594,7 +590,6 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
     toolbarTimer.start();
     buildToolbar();
     new HoverTip(this);
-    connect(this, &CaptureOverlay::finishingStarted, this, &CaptureOverlay::saveRememberedSettings);
     traceTiming(QStringLiteral("build_toolbar"), toolbarTimer.elapsed());
 
     winId();
@@ -615,16 +610,6 @@ void CaptureOverlay::initializeOverlay(const QRect& overlayGeometry) {
     }
     if (m_toolbar)
         m_toolbar->setVisible(m_overlayActive);
-}
-
-void CaptureOverlay::saveRememberedSettings() {
-    if (!m_defaults.rememberSettings || m_quick)
-        return;
-    auto snapshot = m_defaults;
-    snapshot.mode = m_mode;
-    snapshot.fullscreenScope = currentFullscreenScope();
-    if (!hyprcapture::ui::saveSettings(snapshot))
-        qWarning("NiriCapture: could not save remembered settings");
 }
 
 CaptureOverlay::~CaptureOverlay() {

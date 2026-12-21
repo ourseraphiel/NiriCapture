@@ -76,7 +76,6 @@ Json defaultsJson(const CaptureDefaults& defaults) {
         {"screenshotNotification", defaults.screenshotNotification},
         {"includeCursor", defaults.includeCursor},
         {"allowQuick", defaults.allowQuick},
-        {"rememberSettings", defaults.rememberSettings},
         {"confirmBeforeCapture", defaults.confirmBeforeCapture},
         {"selectionGuides", defaults.selectionGuides},
         {"fullscreenPreviewRounding", boundedString(defaults.fullscreenPreviewRounding, MAX_METADATA_STRING_BYTES)},
@@ -233,7 +232,6 @@ bool parseDefaults(const Json& obj, CaptureDefaults& defaults) {
         boolValue(obj, "inPlaceEditToolbar", defaults.inPlaceEditToolbar, false) &&
         stringValue(obj, "language", defaults.language, MAX_METADATA_STRING_BYTES, false) &&
         boolValue(obj, "allowQuick", defaults.allowQuick, false) && boolValue(obj, "confirmBeforeCapture", defaults.confirmBeforeCapture, false) &&
-        boolValue(obj, "rememberSettings", defaults.rememberSettings, false) &&
         boolValue(obj, "selectionGuides", defaults.selectionGuides, false) &&
         stringValue(obj, "fullscreenPreviewRounding", defaults.fullscreenPreviewRounding, MAX_METADATA_STRING_BYTES, false) &&
         stringValue(obj, "saveDir", defaults.saveDir, MAX_PATH_BYTES, false) &&

@@ -210,7 +210,6 @@ class CaptureOverlay final : public QMainWindow {
     QWidget*     m_toolbar = nullptr;
     QGraphicsOpacityEffect* m_toolbarOpacity = nullptr;
     QPropertyAnimation* m_fadeAnimation = nullptr;
-    void saveRememberedSettings();
     QPushButton*  m_confirmButton = nullptr;
     QLabel*      m_status = nullptr;
     QImage       m_desktopImage;

@@ -239,7 +239,6 @@ int main(int argc, char** argv) {
         {"thumbnail", "Show thumbnail.", "0|1", "1"},
         {"screenshot-notification", "Show a notification after a successful screenshot.", "0|1", "1"},
         {"include-cursor", "Include cursor.", "0|1", "0"},
-        {"remember-settings", "Restore previous interactive settings.", "0|1", "0"},
         {"confirm-before-capture", "Require explicit confirmation after target selection for normal open captures.", "0|1", "0"},
         {"in-place-edit-toolbar", "Edit the captured image in the overlay before output.", "0|1", "0"},
         {"language", "Interface language, or auto for environment/system language.", "locale", "auto"},
@@ -407,7 +406,6 @@ int main(int argc, char** argv) {
     defaults.showThumbnail = flagValue(parser, "thumbnail", defaults.showThumbnail);
     defaults.screenshotNotification = flagValue(parser, "screenshot-notification", defaults.screenshotNotification);
     defaults.includeCursor = flagValue(parser, "include-cursor", defaults.includeCursor);
-    defaults.rememberSettings = flagValue(parser, "remember-settings", defaults.rememberSettings);
     defaults.confirmBeforeCapture = flagValue(parser, "confirm-before-capture", defaults.confirmBeforeCapture);
     defaults.inPlaceEditToolbar = flagValue(parser, "in-place-edit-toolbar", defaults.inPlaceEditToolbar);
     defaults.language = parser.value("language").toStdString();

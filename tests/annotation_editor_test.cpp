@@ -1,6 +1,5 @@
 #include "ui/annotation_editor.hpp"
 #include "ui/material_icon.hpp"
-#include "ui/remembered_settings.hpp"
 #include "ui/touch_gesture.hpp"
 #include <QtCore/qfloat16.h>
 #include <QPointingDevice>
@@ -39,8 +38,6 @@
 namespace {
 using hyprcapture::CaptureDefaults;
 using hyprcapture::FullscreenScope;
-using hyprcapture::ui::restoreSettings;
-using hyprcapture::ui::saveSettings;
 
 QImage image(QSize size = QSize(240, 160), QColor color = Qt::transparent) {
     QImage result(size, QImage::Format_ARGB32_Premultiplied);
@@ -1067,49 +1064,6 @@ class AnnotationEditorTest final : public QObject {
         selectTool(editor, 5);
         drag(editor, QPoint(20, 30), QPoint(100, 70));
         QCOMPARE(editor.resultImage().pixelColor(60, 50), QColor("#ff5252"));
-        QCOMPARE(fileContents(legacy), before);
-    }
-
-    void rememberedSettingsReadLegacyWhenCurrentMissing() {
-        QTemporaryDir config;
-        QVERIFY(config.isValid());
-        ConfigHomeScope scope(config.path());
-        const QString legacy = config.filePath("hyprcapture/last-settings.ini");
-        const QString current = config.filePath("niricapture/last-settings.ini");
-        QVERIFY(writeIni(legacy, {{"version", 1}, {"fullscreenScope", "current"}}));
-        const QByteArray before = fileContents(legacy);
-        CaptureDefaults defaults;
-        defaults.rememberSettings = true;
-        defaults.fullscreenScope = FullscreenScope::All;
-        QVERIFY(restoreSettings(defaults));
-        QCOMPARE(static_cast<int>(defaults.fullscreenScope), static_cast<int>(FullscreenScope::Current));
-        QVERIFY(!QFileInfo::exists(current));
-        defaults.fullscreenScope = FullscreenScope::PerMonitor;
-        QVERIFY(saveSettings(defaults));
-        QSettings saved(current, QSettings::IniFormat);
-        QCOMPARE(saved.value("version").toInt(), 1);
-        QCOMPARE(saved.value("fullscreenScope").toString(), QString("per-monitor"));
-        QCOMPARE(fileContents(legacy), before);
-    }
-
-    void rememberedSettingsPreferCurrentOverLegacy() {
-        QTemporaryDir config;
-        QVERIFY(config.isValid());
-        ConfigHomeScope scope(config.path());
-        const QString legacy = config.filePath("hyprcapture/last-settings.ini");
-        const QString current = config.filePath("niricapture/last-settings.ini");
-        QVERIFY(writeIni(legacy, {{"version", 1}, {"fullscreenScope", "current"}}));
-        QVERIFY(writeIni(current, {{"version", 1}, {"fullscreenScope", "per-monitor"}}));
-        const QByteArray before = fileContents(legacy);
-        CaptureDefaults defaults;
-        defaults.rememberSettings = true;
-        defaults.fullscreenScope = FullscreenScope::All;
-        QVERIFY(restoreSettings(defaults));
-        QCOMPARE(static_cast<int>(defaults.fullscreenScope), static_cast<int>(FullscreenScope::PerMonitor));
-        defaults.fullscreenScope = FullscreenScope::All;
-        QVERIFY(saveSettings(defaults));
-        QSettings saved(current, QSettings::IniFormat);
-        QCOMPARE(saved.value("fullscreenScope").toString(), QString("all"));
         QCOMPARE(fileContents(legacy), before);
     }
 };

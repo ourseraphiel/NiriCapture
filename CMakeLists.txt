@@ -60,7 +60,6 @@ add_executable(hyprcapture-ui
   src/ui/annotation_editor.cpp
   src/ui/pinned_image.cpp
   src/ui/i18n.cpp
-  src/ui/remembered_settings.cpp
   src/ui/settings_paths.cpp
   src/ui/overlay_paint.cpp
   src/ui/result_thumbnail.cpp
@@ -118,7 +117,7 @@ if(BUILD_TESTING)
   add_executable(hyprcapture-fullscreen-window-fixture tests/fullscreen_window_fixture.cpp)
   target_link_libraries(hyprcapture-fullscreen-window-fixture PRIVATE Qt6::Widgets)
   find_package(Qt6 REQUIRED COMPONENTS Test)
-  add_executable(hyprcapture-annotation-editor-test tests/annotation_editor_test.cpp src/ui/annotation_editor.cpp src/ui/remembered_settings.cpp src/ui/settings_paths.cpp src/shared/config.cpp)
+  add_executable(hyprcapture-annotation-editor-test tests/annotation_editor_test.cpp src/ui/annotation_editor.cpp src/ui/settings_paths.cpp src/shared/config.cpp)
   target_include_directories(hyprcapture-annotation-editor-test PRIVATE src)
   target_link_libraries(hyprcapture-annotation-editor-test PRIVATE Qt6::Widgets Qt6::Test Qt6::Svg)
   add_test(NAME annotation-editor COMMAND hyprcapture-annotation-editor-test)

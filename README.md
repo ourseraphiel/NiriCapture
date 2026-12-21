@@ -175,7 +175,7 @@ Supported keys:
 | `notification_title_template` | `Screenshot captured` | `strftime` plus `{mode}`, `{window_class}`, `{window_title}`, `{filename}`, `{path}`. |
 | `notification_body_template` | `Saved {filename} ({window_title})` | Same placeholders. |
 
-Keys for options not exposed by the niri build (`include_cursor`, `remember_settings`, `notification_backend`, window and fusion options, HDR, recording, and scrolling capture) log a warning and are ignored; a bad config never stops a capture.
+Keys for options not exposed by the niri build (`include_cursor`, `notification_backend`, window and fusion options, HDR, recording, and scrolling capture) log a warning and are ignored; a bad config never stops a capture.
 
 Config warnings go to:
 

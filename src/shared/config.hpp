@@ -40,7 +40,6 @@ struct CaptureDefaults {
     bool             inPlaceEditToolbar = false; // Per-launch choice, not a plugin configuration option.
     bool             screenshotNotification = true;
     bool             includeCursor = false;
-    bool             rememberSettings = false;
     bool             allowQuick = false;
     bool             confirmBeforeCapture = false;
     bool             selectionGuides = true;
