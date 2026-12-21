@@ -51,8 +51,11 @@ bool waitFor(const QString& path) {
 } // namespace
 
 int main(int argc, char** argv) {
-    // Not under /tmp: the trusted-executable check rejects world-writable parents.
-    QTemporaryDir home(QDir::current().filePath(QStringLiteral("clipboard-restore-XXXXXX")));
+    // The trusted-executable check rejects world-writable parents, so avoid /tmp:
+    // use the per-user runtime directory, else the build directory.
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const QDir base(runtimeDir.isEmpty() ? QDir::currentPath() : runtimeDir);
+    QTemporaryDir home(base.filePath(QStringLiteral("clipboard-restore-XXXXXX")));
     if (!home.isValid())
         return 2;
     const QString bin = home.filePath(QStringLiteral(".nix-profile/bin"));
