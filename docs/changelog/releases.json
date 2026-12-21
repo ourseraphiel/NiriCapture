@@ -14,10 +14,11 @@
           "title": "New",
           "items": [
             "Capture the focused output on niri with `niricapture-launch`, which uses `wlr-screencopy` to freeze the screen, defaults to region selection, and supports `--mode fullscreen` and `--editor`. The package installs `niricapture-launch`, `niricapture-ui`, and the OCR helper `niricapture-ocr`.",
+            "Turn on OCR from the launcher with the `ocr_*` keys in `config.ini`; it is off by default.",
             "Keep the annotation editor and its tooling on niri: outlined and filled rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered markers, mosaic, spotlight, undo/redo, pinning, watermarks, OCR, light/dark themes, eight UI languages, and button tooltips.",
             "Configure the launcher with `$XDG_CONFIG_HOME/niricapture/config.ini`, including save, clipboard, thumbnail, notification, watermark, language, and capture defaults. Invalid values are ignored with a warning written to `$XDG_STATE_HOME/niricapture/launcher.log` and summarised once in a desktop notification. A commented example is installed with the package.",
             "Build a distributable release archive with `cmake --build build --target package`. The TGZ contains the launcher, UI, OCR helper, GPL-3.0 license, and example configuration under a versioned top-level directory.",
-            "The installed UI is now `niricapture-ui` and layer namespaces are `niricapture-*`. Notifications identify as `NiriCapture`, and private runtime files use `niricapture-$UID`. Existing `hyprcapture/editor.ini` and `hyprcapture/last-settings.ini` files are read when the new `niricapture/` files are absent; writes go only to the new paths. Set the interface language with `NIRICAPTURE_LANGUAGE`; `HYPRCAPTURE_LANGUAGE` remains as a fallback."
+            "The installed UI is now `niricapture-ui` and layer namespaces are `niricapture-*`. Notifications identify as `NiriCapture`, and private runtime files use `niricapture-$UID`. An existing `hyprcapture/editor.ini` file is read when the new `niricapture/` file is absent; writes go only to the new paths. Set the interface language with `NIRICAPTURE_LANGUAGE`; `HYPRCAPTURE_LANGUAGE` remains as a fallback."
           ]
         },
         {
@@ -26,7 +27,9 @@
             "The launcher forwards SIGTERM, SIGINT, and SIGHUP to the UI, sets a parent-death signal on the child, and cleans up its private runtime directory on exit. It also bounds the UI wait to ten minutes by default and bounds the total screencopy wait to five seconds.",
             "Screenshots are written atomically through a temporary file in the destination directory. Write, flush, fsync, and close errors are checked, existing files are never overwritten, filename collisions retry with a unique suffix, and the thumbnail's open and delete actions target the file that was actually saved.",
             "A failed save restores the overlay and shows a clear error instead of leaving the capture hidden. Escape cancels text editing, `confirm_before_capture` is honoured on region release, and the capture button is hidden while the editor is active.",
-            "Crosshair selection guides extend to the monitor edges, and the unused toolbar stylesheet arguments that produced a Qt runtime warning were removed."
+            "Crosshair selection guides extend to the monitor edges, and the unused toolbar stylesheet arguments that produced a Qt runtime warning were removed.",
+            "The previous clipboard stays restorable when a screenshot is copied through the fallback path, and a previous image that cannot be restored is no longer deleted.",
+            "A hung or flooding `niri msg` now fails the launcher instead of stalling it, the UI exits with an error when its session file cannot be loaded, and a `USER` value containing path separators is ignored."
           ]
         },
         {
@@ -34,6 +37,7 @@
           "items": [
             "NiriCapture is a niri-only fork of HyprCapture. The Hyprland plugin, `hyprcapture-shot`, Hyprland notification backend, session-lock and Hymission plumbing, `hyprctl` fallbacks, recording and audio helpers, HDR/HEIC output, scrolling capture, window capture, fusion mode, OpenCV, and the old Nix/Arch/Omarchy packaging are removed. Screenshot output is always PNG.",
             "The CMake option for extra trusted program directories is now `NIRICAPTURE_TRUSTED_BIN_DIRS`; `HYPRCAPTURE_TRUSTED_BIN_DIRS` remains as a deprecated alias.",
+            "The `remember_settings` option and the `--remember-settings` flag are removed.",
             "The release tag scheme for NiriCapture is `v<version>` (starting with `v0.8.0`). Historical entries in the changelog remain linked to the upstream HyprCapture repository and their Hyprland-specific tags."
           ]
         },
