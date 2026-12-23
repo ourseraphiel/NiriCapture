@@ -128,7 +128,7 @@ void LiveTextLayer::cancelJob() {
     m_busy = false;
 }
 void LiveTextLayer::turnOff(bool instant) {
-    cancelJob(); m_pendingReveal = false; m_selecting = false; m_clickClock.invalidate();
+    cancelJob(); m_pendingReveal = false; m_selecting = m_panning = m_space = false; m_clickClock.invalidate();
     m_scanAnimation.stop(); m_phaseAnimation.stop(); m_copyAnimation.stop(); m_dimAnimation.stop();
     emit iconShake(0);
     if (!m_on && m_phase == Phase::Idle) return;
@@ -368,6 +368,7 @@ void LiveTextLayer::keyPressEvent(QKeyEvent* event) {
     event->accept();
 }
 void LiveTextLayer::keyReleaseEvent(QKeyEvent* event) { if (event->key()==Qt::Key_Space) { m_space=false; forward(event); } event->accept(); }
+void LiveTextLayer::focusOutEvent(QFocusEvent* event) { m_panning = m_space = false; QWidget::focusOutEvent(event); }
 void LiveTextLayer::contextMenuEvent(QContextMenuEvent* event) {
     auto* menu = new QMenu(this); menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->addAction(uiText("Copy"),this,[this] { copySelection(); })->setEnabled(!selectedText().isEmpty());

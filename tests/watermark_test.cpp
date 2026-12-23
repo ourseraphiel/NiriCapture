@@ -100,6 +100,24 @@ int main(int argc, char** argv) {
     ui::applyWatermark(externalSvg, defaults);
     require(!imageDiffers(base, externalSvg), "external svg watermark is ignored");
 
+    for (const char* name : {"disguised.png", "disguised.svgz"}) {
+        const QString disguised = tempDir.filePath(QString::fromLatin1(name));
+        require(QFile::copy(svgPath, disguised), "disguised svg copied");
+        defaults.watermark = disguised.toStdString();
+        auto disguisedSvg = base;
+        ui::applyWatermark(disguisedSvg, defaults);
+        require(!imageDiffers(base, disguisedSvg), "external svg is ignored whatever its suffix");
+    }
+
+    // Offsets far outside int must not reach an undefined conversion.
+    defaults.watermark = "activate-linux";
+    for (const std::string& offset : {std::string(300, '9') + " 0", "0 -" + std::string(300, '9'), std::string("99999999999 0")}) {
+        defaults.watermarkOffset = offset;
+        auto outside = base;
+        ui::applyWatermark(outside, defaults);
+        require(!imageDiffers(base, outside), "offset outside the image draws nothing");
+    }
+
     defaults.watermark.clear();
     auto disabled = base;
     ui::applyWatermark(disabled, defaults);

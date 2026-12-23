@@ -1,4 +1,5 @@
 #include "ui/annotation_editor.hpp"
+#include "ui/live_text_layer.hpp"
 #include "ui/material_icon.hpp"
 #include "ui/touch_gesture.hpp"
 #include <QtCore/qfloat16.h>
@@ -212,6 +213,59 @@ class AnnotationEditorTest final : public QObject {
         QCOMPARE(g.update({{3,{10,10}}}).front().action,G::Action::BeginStroke);
         QCOMPARE(g.update({{3,{10,10}}},true).front().action,G::Action::CancelStroke);
         QVERIFY(g.update({{3,{30,40}}}).empty());
+    }
+    void focusLossEndsPointerGestures() {
+        defaults(); AnnotationEditor editor; initialize(editor,image());
+        auto* canvas=editor.findChild<QWidget*>("annotationCanvas");
+        const auto loseFocus=[&] { QFocusEvent out(QEvent::FocusOut,Qt::ActiveWindowFocusReason); QApplication::sendEvent(canvas,&out); };
+        const auto hover=[&](QPoint to) {
+            const auto at=displayed(to);
+            QMouseEvent move(QEvent::MouseMove,QPointF(at),canvas->mapToGlobal(QPointF(at)),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+            QApplication::sendEvent(canvas,&move);
+        };
+        selectTool(editor,5); drag(editor,{31,33},{101,81});
+        const auto placed=editor.resultImage();
+        // The release of this move never arrives; hovering must not drag on.
+        selectTool(editor,0);
+        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,displayed({66,57}));
+        QTest::mouseMove(canvas,displayed({80,60}));
+        loseFocus(); hover({150,100});
+        QCOMPARE(editor.resultImage(),placed);
+    }
+    void deleteDuringMoveRestoresOnUndo() {
+        defaults(); AnnotationEditor editor; initialize(editor,image());
+        auto* canvas=editor.findChild<QWidget*>("annotationCanvas");
+        selectTool(editor,5); drag(editor,{31,33},{101,81});
+        const auto placed=editor.resultImage();
+        selectTool(editor,0);
+        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,displayed({66,57}));
+        QTest::mouseMove(canvas,displayed({80,60}));
+        QTest::keyClick(canvas,Qt::Key_Delete);
+        QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,displayed({80,60}));
+        editor.undo();
+        QCOMPARE(editor.resultImage(),placed);
+    }
+    void liveTextForgetsHeldKeysWhenTurnedOff() {
+        struct Canvas : QWidget {
+            int presses=0;
+            void mousePressEvent(QMouseEvent* event) override { ++presses; event->accept(); }
+        } canvas;
+        canvas.resize(200,200);
+        auto* layer=new hyprcapture::ui::LiveTextLayer(&canvas);
+        hyprcapture::OcrConfig config; config.mode="text_layer"; config.engine="command"; config.output="json"; config.command="/bin/false";
+        layer->configure(config,true); layer->setSource(image());
+        canvas.show();
+        layer->toggle();
+        QTest::keyPress(layer,Qt::Key_Space);
+        layer->stop();
+        layer->toggle();
+        QTest::mouseClick(layer,Qt::LeftButton,Qt::NoModifier,{50,50});
+        QCOMPARE(canvas.presses,0);
+        QTest::keyPress(layer,Qt::Key_Space);
+        QFocusEvent out(QEvent::FocusOut,Qt::ActiveWindowFocusReason); QApplication::sendEvent(layer,&out);
+        QTest::mouseClick(layer,Qt::LeftButton,Qt::NoModifier,{50,50});
+        QCOMPARE(canvas.presses,0);
+        layer->stop();
     }
     void canvasHelpDoesNotCreateNativeTooltip() {
         AnnotationEditor editor;

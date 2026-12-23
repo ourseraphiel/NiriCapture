@@ -355,22 +355,21 @@ QImage loadFileWatermark(const std::string& configuredPath, int targetWidth) {
     if (!info.isFile() || info.size() < 0 || info.size() > kMaxWatermarkFileBytes)
         return {};
 
-    const auto suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == QLatin1String("svg"))
-        return {};
-
     QImageReader reader(path);
+    // Decided from the content too: an SVG may carry any suffix.
+    if (info.suffix().startsWith(QLatin1String("svg"), Qt::CaseInsensitive) || reader.format().startsWith("svg"))
+        return {};
     reader.setAutoTransform(true);
     const QSize targetSize = scaledWatermarkSize(reader.size(), targetWidth);
     if (targetSize.isEmpty())
         return {};
 
-    const int previousAllocationLimit = QImageReader::allocationLimit();
-    QImageReader::setAllocationLimit(static_cast<int>(kMaxWatermarkBytes / (1024 * 1024)));
+    // Qt's allocation limit is process-wide and this also runs on the save
+    // thread, so check the decoded size here instead of changing that limit.
+    if (!imageSizeWithinBounds(reader.size()))
+        return {};
     reader.setScaledSize(targetSize);
-    const QImage image = reader.read();
-    QImageReader::setAllocationLimit(previousAllocationLimit);
-    return scaledRasterWatermark(image, targetWidth);
+    return scaledRasterWatermark(reader.read(), targetWidth);
 }
 
 QImage loadWatermark(const CaptureDefaults& defaults, int targetWidth, BuiltinWatermark builtin) {
@@ -432,7 +431,12 @@ QPoint watermarkPosition(const QSize& targetSize, const QSize& watermarkSize, Wa
     if (offset[1].valid)
         y += resolveLength(offset[1], targetSize.height());
 
-    return QPoint(static_cast<int>(std::round(x)), static_cast<int>(std::round(y)));
+    // Far outside any image is enough; it also keeps the conversion defined.
+    const auto pixel = [](double value) {
+        constexpr double limit = 4.0 * kMaxWatermarkDimension;
+        return static_cast<int>(std::round(std::isfinite(value) ? std::clamp(value, -limit, limit) : limit));
+    };
+    return QPoint(pixel(x), pixel(y));
 }
 
 } // namespace

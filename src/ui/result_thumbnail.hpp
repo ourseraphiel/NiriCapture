@@ -8,6 +8,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QTimer>
+#include <QVariantMap>
 #include <QWidget>
 
 class QPushButton;
@@ -29,6 +30,8 @@ class ResultThumbnail final : public QWidget {
     void setOutputPath(const QString& path);
     void setDragPath(const QString& path) { m_dragPath = path; }
     void setImagePixmap(const QPixmap& pixmap);
+    // Another program was given the file and may still have to read it.
+    bool fileHandedOut() const { return m_fileHandedOut; }
     void applySynchronizedSwipeOffset(const QPointF& offset);
     void resetSynchronizedSwipe();
     void animateSynchronizedSwipeOut(bool deleteRequested);
@@ -50,11 +53,15 @@ class ResultThumbnail final : public QWidget {
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
 
+  private slots:
+    void portalResponse(uint response, const QVariantMap& results);
+
   private:
     enum class SwipeAction { Close, Delete };
 
     bool openPath(const QString& path);
-    bool openWithPortal(const QString& path);
+    void openWithPortal(const QString& path);
+    void finishPortalRequest(bool opened);
     bool openWithApp(const QString& appId, const QString& path);
     void toggleMenu();
     std::shared_ptr<hyprcapture::ui::CaptureSave> m_saveCapture;
@@ -69,7 +76,7 @@ class ResultThumbnail final : public QWidget {
     void updateSwipeVisual();
     void resetSwipe();
     void animateSwipeOut(SwipeAction action, bool finalizeAction);
-    void deleteAndClose();
+    bool deleteAndClose();
     void restoreClipboard();
     void startCloseTimer(int timeoutMs);
 
@@ -94,6 +101,8 @@ class ResultThumbnail final : public QWidget {
     bool    m_dragMoved = false;
     bool    m_draggingFile = false;
     bool    m_swipeCompleting = false;
+    bool    m_portalPending = false;
+    bool    m_fileHandedOut = false;
     QTimer  m_closeTimer;
     QTimer  m_swipeResetTimer;
 };

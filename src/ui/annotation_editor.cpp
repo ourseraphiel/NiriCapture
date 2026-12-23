@@ -1084,6 +1084,7 @@ class AnnotationCanvas final : public QWidget {
             return;
         }
         if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+            cancelGesture(); // Undo must bring back the committed position.
             if (m_selected >= 0) {
                 commit({Edit::Kind::Remove, m_selected, m_annotations[m_selected], {}});
                 m_selected = -1;
@@ -1114,7 +1115,13 @@ class AnnotationCanvas final : public QWidget {
     }
 
     void focusOutEvent(QFocusEvent* event) override {
+        // The matching release may never arrive; hovering must not carry on.
         m_spaceDown = false;
+        m_resizeEdges = 0;
+        if (m_draft || m_dragBefore) {
+            cancelGesture();
+            notify();
+        }
         m_panning = false;
         QWidget::focusOutEvent(event);
     }

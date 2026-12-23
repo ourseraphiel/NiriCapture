@@ -149,6 +149,8 @@ if(BUILD_TESTING)
     set_tests_properties(pin-launch PROPERTIES TIMEOUT 20)
     add_test(NAME session-file COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/session_file_test.py $<TARGET_FILE:hyprcapture-ui>)
     set_tests_properties(session-file PROPERTIES TIMEOUT 30)
+    add_test(NAME thumbnail-cleanup COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/thumbnail_cleanup_test.py $<TARGET_FILE:hyprcapture-ui>)
+    set_tests_properties(thumbnail-cleanup PROPERTIES TIMEOUT 40)
     if(TARGET niricapture-launch)
       add_test(NAME launcher-niri-query COMMAND ${Python3_EXECUTABLE} -E ${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_niri_query_test.py $<TARGET_FILE:niricapture-launch>)
       set_tests_properties(launcher-niri-query PROPERTIES TIMEOUT 60)
@@ -197,6 +199,16 @@ if(BUILD_TESTING)
   target_compile_options(hyprcapture-save-action-test PRIVATE -UNDEBUG)
   add_test(NAME save-action COMMAND hyprcapture-save-action-test)
   set_tests_properties(save-action PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+  add_executable(hyprcapture-thumbnail-portal-test tests/thumbnail_portal_test.cpp src/ui/capture_output.cpp
+    src/ui/result_thumbnail.cpp src/ui/screenshot_notification.cpp src/ui/i18n.cpp src/shared/config.cpp
+    src/ui/clipboard_utils.cpp src/shared/process_environment.cpp src/shared/trusted_path.cpp)
+  target_include_directories(hyprcapture-thumbnail-portal-test PRIVATE src ${GIO_INCLUDE_DIRS})
+  target_link_libraries(hyprcapture-thumbnail-portal-test PRIVATE
+    Qt6::Widgets Qt6::Svg Qt6::DBus LayerShellQt::Interface ${GIO_LIBRARIES})
+  add_test(NAME thumbnail-portal COMMAND hyprcapture-thumbnail-portal-test)
+  set_tests_properties(thumbnail-portal PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;LC_ALL=C;NIRICAPTURE_LANGUAGE=en" TIMEOUT 30 SKIP_RETURN_CODE 77)
 
   add_executable(hyprcapture-thumbnail-style-test tests/thumbnail_style_test.cpp)
   target_include_directories(hyprcapture-thumbnail-style-test PRIVATE src)

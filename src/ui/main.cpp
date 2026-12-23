@@ -10,7 +10,6 @@
 #include "ui/pinned_image.hpp"
 #include "ui/screenshot_notification.hpp"
 
-#include <LayerShellQt/Shell>
 #include <LayerShellQt/Window>
 
 #include <QApplication>
@@ -126,19 +125,6 @@ QPixmap loadThumbnailPixmap(const QString &path, const hyprcapture::CaptureDefau
     return QPixmap::fromImage(image);
 }
 
-bool pathIsUnderDirectory(const QString& path, const QString& root) {
-    const QString pathCanonical = QFileInfo(path).canonicalFilePath();
-    const QString rootCanonical = QFileInfo(root).canonicalFilePath();
-    return !pathCanonical.isEmpty() && !rootCanonical.isEmpty() && pathCanonical.startsWith(rootCanonical + QLatin1Char('/'));
-}
-
-bool trustedDirectory(const QString& path) {
-    const QByteArray native = QFile::encodeName(QFileInfo(path).canonicalFilePath());
-    struct stat      st {};
-    return !native.isEmpty() && stat(native.constData(), &st) == 0 && S_ISDIR(st.st_mode) && (st.st_uid == 0 || st.st_uid == geteuid()) &&
-        (st.st_mode & 0022) == 0;
-}
-
 class ResultThumbnailCollection {
   public:
     ResultThumbnailCollection(const QPixmap &pixmap, const QString &path, const QString &restoreClipboardPath, const QString &deleteRoot, int timeoutMs,
@@ -174,6 +160,10 @@ class ResultThumbnailCollection {
     void setOutputPath(const QString& path) {
         for (const auto& thumbnail : m_thumbnails)
             thumbnail->setOutputPath(path);
+    }
+
+    bool fileHandedOut() const {
+        return std::ranges::any_of(m_thumbnails, [](const auto& thumbnail) { return thumbnail->fileHandedOut(); });
     }
 
     void setImagePixmap(const QPixmap& pixmap) {
@@ -219,9 +209,6 @@ int main(int argc, char** argv) {
     // Every temporary/thumbnail writer inherits it.
     umask(0077);
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
-#if LAYERSHELLQTINTERFACE_ENABLE_DEPRECATED_SINCE(6, 6)
-    LayerShellQt::Shell::useLayerShell();
-#endif
 
     hyprcapture::ui::traceTiming(QStringLiteral("ui.entry"));
     QApplication app(argc, argv);
@@ -356,6 +343,9 @@ int main(int argc, char** argv) {
         hyprcapture::CaptureDefaults thumbnailDefaults;
         hyprcapture::ui::thumbnail::readStyleOptions(parser, thumbnailDefaults);
         const QPixmap pixmap = loadThumbnailPixmap(thumbnailPath, thumbnailDefaults);
+        // The pixels are loaded; a separate preview file has served its purpose.
+        if (thumbnailPath != thumbnailTarget && hyprcapture::ui::isPrivateRuntimePath(thumbnailPath))
+            QFile::remove(thumbnailPath);
         if (pixmap.isNull())
             return 1;
         ResultThumbnailCollection thumbnails(pixmap, thumbnailTarget, parser.value("restore-clipboard"), parser.value("thumbnail-delete-root"),
@@ -384,7 +374,11 @@ int main(int argc, char** argv) {
             }
         }
         thumbnails.show();
-        return app.exec();
+        const int exitCode = app.exec();
+        // An unsaved capture lives in the runtime directory only for this thumbnail.
+        if (hyprcapture::ui::isPrivateRuntimePath(thumbnailTarget) && !thumbnails.fileHandedOut())
+            QFile::remove(thumbnailTarget);
+        return exitCode;
     }
 
     hyprcapture::CaptureDefaults defaults;

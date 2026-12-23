@@ -193,6 +193,8 @@ bool copyBytesWithWlCopy(const QByteArray& bytes, const QString& mimeType) {
     process.setProgram(program);
     process.setArguments({QStringLiteral("--type"), mimeType});
     process.setProcessEnvironment(trustedProcessEnvironment());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
     process.start();
     if (!process.waitForStarted(1000))
         return false;
@@ -329,6 +331,8 @@ bool clearWithWlCopy() {
     process.setProgram(program);
     process.setArguments({QStringLiteral("--clear")});
     process.setProcessEnvironment(trustedProcessEnvironment());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
     process.start();
     if (!process.waitForStarted(1000))
         return false;

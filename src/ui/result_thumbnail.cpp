@@ -12,6 +12,7 @@
 #include <QContextMenuEvent>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
 #include <QDBusUnixFileDescriptor>
 #include <QCursor>
 #include <QDrag>
@@ -363,8 +364,8 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
     auto* otherButton = new QPushButton(hyprcapture::ui::uiText("Other applications..."), m_openWithPanel);
     connect(otherButton, &QPushButton::clicked, this, [this] {
         setMenuVisible(false);
-        if (!m_path.isEmpty() && openWithPortal(m_path))
-            close();
+        if (!m_path.isEmpty())
+            openWithPortal(m_path);
     });
     openWithLayout->addWidget(otherButton);
     m_openWithPanel->hide();
@@ -451,7 +452,10 @@ ResultThumbnail::ResultThumbnail(const QPixmap &pixmap, QString path, QString re
     }
 
     m_closeTimer.setSingleShot(true);
-    connect(&m_closeTimer, &QTimer::timeout, this, &QWidget::close);
+    connect(&m_closeTimer, &QTimer::timeout, this, [this] {
+        if (!m_portalPending) // finishPortalRequest() restarts the timer
+            close();
+    });
     startCloseTimer(timeoutMs);
 
     m_swipeResetTimer.setSingleShot(true);
@@ -576,29 +580,56 @@ bool ResultThumbnail::openPath(const QString& path) {
         return false;
     process.setProgram(program);
     process.setArguments({path});
-    return process.startDetached();
+    const bool started = process.startDetached();
+    m_fileHandedOut |= started;
+    return started;
 }
 
-bool ResultThumbnail::openWithPortal(const QString& path) {
+void ResultThumbnail::openWithPortal(const QString& path) {
     const QString canonical = QFileInfo(path).canonicalFilePath();
-    if (canonical.isEmpty())
-        return false;
-
     QFile file(canonical);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
+    if (m_portalPending || canonical.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return;
 
-    QVariantMap options;
-    options.insert(QStringLiteral("ask"), true);
+    // The portal answers with a Response signal once the user has chosen. It
+    // drops the request when this D-Bus connection goes away, so the
+    // thumbnail, and with it the process, has to stay until then.
+    static int requestCount = 0;
+    const QString token = QStringLiteral("niricapture_%1_%2").arg(QCoreApplication::applicationPid()).arg(++requestCount);
+    auto bus = QDBusConnection::sessionBus();
+    const QString service = QStringLiteral("org.freedesktop.portal.Desktop");
+    const QString request = QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2")
+                                .arg(bus.baseService().mid(1).replace(QLatin1Char('.'), QLatin1Char('_')), token);
+    bus.connect(service, request, QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"), this,
+                SLOT(portalResponse(uint, QVariantMap)));
 
-    QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"),
-                                                          QStringLiteral("/org/freedesktop/portal/desktop"),
-                                                          QStringLiteral("org.freedesktop.portal.OpenURI"),
-                                                          QStringLiteral("OpenFile"));
-    message << QString{} << QVariant::fromValue(QDBusUnixFileDescriptor(file.handle())) << options;
+    QDBusMessage message = QDBusMessage::createMethodCall(service, QStringLiteral("/org/freedesktop/portal/desktop"),
+                                                          QStringLiteral("org.freedesktop.portal.OpenURI"), QStringLiteral("OpenFile"));
+    message << QString{} << QVariant::fromValue(QDBusUnixFileDescriptor(file.handle()))
+            << QVariantMap{{QStringLiteral("ask"), true}, {QStringLiteral("handle_token"), token}};
 
-    const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
-    return reply.type() == QDBusMessage::ReplyMessage;
+    m_portalPending = true;
+    m_closeTimer.stop();
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(message), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (watcher->isError())
+            finishPortalRequest(false);
+    });
+}
+
+void ResultThumbnail::portalResponse(uint response, const QVariantMap&) {
+    finishPortalRequest(response == 0);
+}
+
+void ResultThumbnail::finishPortalRequest(bool opened) {
+    if (!std::exchange(m_portalPending, false))
+        return;
+    m_fileHandedOut |= opened;
+    if (opened)
+        close();
+    else if (m_closeTimer.interval() > 0)
+        m_closeTimer.start();
 }
 
 bool ResultThumbnail::openWithApp(const QString& appId, const QString& path) {
@@ -627,6 +658,7 @@ bool ResultThumbnail::openWithApp(const QString& appId, const QString& path) {
     g_object_unref(context);
     g_object_unref(file);
     g_object_unref(app);
+    m_fileHandedOut |= launched;
     return launched;
 }
 
@@ -695,10 +727,15 @@ void ResultThumbnail::animateSwipeOut(SwipeAction action, bool finalizeAction) {
     connect(animation, &QPropertyAnimation::finished, this, [this, action, finalizeAction] {
         if (!finalizeAction)
             return;
-        if (action == SwipeAction::Delete)
-            deleteAndClose();
-        else
+        if (action == SwipeAction::Close) {
             close();
+        } else if (!deleteAndClose()) {
+            // The file is still there: slide the image back instead of
+            // leaving an invisible thumbnail on screen.
+            m_swipeCompleting = false;
+            resetSwipe();
+            emit swipeResetStarted();
+        }
     });
     animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
@@ -720,14 +757,16 @@ void ResultThumbnail::animateSynchronizedSwipeOut(bool deleteRequested) {
     animateSwipeOut(deleteRequested ? SwipeAction::Delete : SwipeAction::Close, false);
 }
 
-void ResultThumbnail::deleteAndClose() {
+bool ResultThumbnail::deleteAndClose() {
     if (!canDeleteThumbnailPath(m_path, m_deleteRoot))
-        return;
-    if (!QFile::remove(m_path))
-        return;
+        return false;
+    // Someone else may already have deleted the file; that is just as good.
+    if (!QFile::remove(m_path) && QFileInfo::exists(m_path))
+        return false;
 
     restoreClipboard();
     close();
+    return true;
 }
 
 void ResultThumbnail::setOutputPath(const QString& path) {
@@ -762,8 +801,10 @@ void ResultThumbnail::startFileDrag() {
     drag->setMimeData(mimeData);
     const auto action = drag->exec(Qt::CopyAction, Qt::CopyAction);
     m_draggingFile = false;
-    if (action != Qt::IgnoreAction)
+    if (action != Qt::IgnoreAction) {
+        m_fileHandedOut = true;
         close();
+    }
 }
 
 void ResultThumbnail::enterEvent(QEnterEvent*) {

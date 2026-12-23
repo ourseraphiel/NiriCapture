@@ -61,6 +61,11 @@ int main(int argc, char** argv) {
     assert(!QFile::exists(directory + "/hyprland"));
     QFile::remove(directory + "/system");
 
+    // Templates may expand to text that looks like an option.
+    assert(showNotification("--urgency=critical", "-body", {}, 1000));
+    assert(contents(directory + "/system").endsWith("\n--\n--urgency=critical\n-body"));
+    QFile::remove(directory + "/system");
+
     behavior = "system-failure";
     assert(!showNotification("failure", recovery, {}, 1000));
     assert(!QFile::exists(directory + "/system"));

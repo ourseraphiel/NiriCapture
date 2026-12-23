@@ -27,8 +27,11 @@ bool launchNotification(const QString& program, const QStringList& arguments, in
     QElapsedTimer elapsed;
     elapsed.start();
     process.start();
-    if (!process.waitForStarted(deliveryTimeoutMs))
+    if (!process.waitForStarted(deliveryTimeoutMs)) {
+        process.kill();
+        process.waitForFinished(100);
         return false;
+    }
     const int remainingMs = std::max(1, deliveryTimeoutMs - static_cast<int>(elapsed.elapsed()));
     if (process.state() != QProcess::NotRunning && !process.waitForFinished(remainingMs)) {
         process.kill();
@@ -50,7 +53,8 @@ bool showSystemNotification(const QString& title, const QString& body, const QSt
     } else {
         arguments << QStringLiteral("--icon=camera-photo");
     }
-    arguments << (title.isEmpty() ? QStringLiteral("NiriCapture") : title) << body;
+    // Text from a template may start with a dash; it is never an option.
+    arguments << QStringLiteral("--") << (title.isEmpty() ? QStringLiteral("NiriCapture") : title) << body;
     // notify-send returns after the notification daemon replies to Notify;
     // without --wait it does not wait for the popup to expire or be dismissed.
     return launchNotification(trustedSystemProgram(QStringLiteral("notify-send")), arguments, deliveryTimeoutMs);

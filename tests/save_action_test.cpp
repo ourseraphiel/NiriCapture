@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QWheelEvent>
 #include <QDir>
 #include <QFileInfo>
 #include <QPushButton>
@@ -226,7 +228,7 @@ int main(int argc, char** argv) {
         thumbnail.show();
         app.processEvents();
         assert(thumbnail.grab().save(review + "-unsaved.png"));
-        QContextMenuEvent menu(QContextMenuEvent::Mouse, QPoint(20, 20));
+        QContextMenuEvent menu(QContextMenuEvent::Mouse, QPoint(20, 20), QPoint(20, 20));
         QApplication::sendEvent(&thumbnail, &menu);
         app.processEvents();
         assert(thumbnail.grab().save(review + "-menu.png"));
@@ -343,5 +345,58 @@ int main(int argc, char** argv) {
         assert(QFile::setPermissions(readOnlyDir.path(),
                                      QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
     }
-
+    // Dots in the template are part of the name; only an image extension is replaced.
+    {
+        QTemporaryDir nameDir;
+        CaptureDefaults names;
+        names.saveDir = nameDir.path().toStdString();
+        const auto planned = [&](const std::string& pattern) {
+            names.filenameTemplate = pattern;
+            return QFileInfo(plannedCaptureOutputPath(names, "region", "region")).fileName();
+        };
+        assert(planned("shot 12.30.45") == "shot 12.30.45.png");
+        assert(planned("shot.v2.PNG") == "shot.v2.png");
+        assert(planned("shot.jpg") == "shot.png");
+        assert(planned(".png") == "Screenshot.png");
+        // Over-long names are shortened on a character boundary, leaving room
+        // for collision suffixes and the temporary file.
+        for (const auto& pattern : {std::string(300, 'n') + ".png", [] { std::string s; for (int i = 0; i < 120; ++i) s += "\u753b"; return s; }()}) {
+            const auto name = planned(pattern);
+            assert(name.endsWith(".png") && !name.contains(QChar::ReplacementCharacter));
+            assert(name.toUtf8().size() > 150);
+            for (int i = 0; i < 2; ++i) {
+                const auto result = writeCaptureOutput(image, names, {}, nameDir.filePath(name), {});
+                assert(result.saveError.isEmpty() && QFile::exists(result.savedPath));
+            }
+        }
+    }
+    // A swipe-delete must never leave an invisible thumbnail behind.
+    {
+        QTemporaryDir swipeDir;
+        CaptureDefaults style;
+        style.thumbnailAnimation = false;
+        const auto swipeDown = [&](ResultThumbnail& target) {
+            target.show();
+            app.processEvents();
+            const QPointF at(20, 20);
+            QWheelEvent wheel(at, target.mapToGlobal(at), QPoint(0, 400), {}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&target, &wheel);
+            for (int i = 0; i < 20; ++i) { app.processEvents(); QThread::msleep(5); }
+        };
+        // The file is already gone: there is nothing left to delete, so close.
+        const auto gone = swipeDir.filePath("gone.png");
+        ResultThumbnail missing(QPixmap::fromImage(image), gone, {}, swipeDir.path(), 0, false, nullptr, nullptr, style);
+        swipeDown(missing);
+        assert(!missing.isVisible());
+        // The file cannot be deleted: put the image back.
+        const auto kept = swipeDir.filePath("kept.png");
+        assert(savePng(image, kept));
+        assert(QFile::setPermissions(swipeDir.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        ResultThumbnail locked(QPixmap::fromImage(image), kept, {}, swipeDir.path(), 0, false, nullptr, nullptr, style);
+        const auto origin = locked.findChild<QLabel*>("thumbnailImage")->pos();
+        swipeDown(locked);
+        assert(QFile::setPermissions(swipeDir.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        assert(QFile::exists(kept) && locked.isVisible());
+        assert(locked.findChild<QLabel*>("thumbnailImage")->pos() == origin);
+    }
 }

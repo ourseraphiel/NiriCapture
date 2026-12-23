@@ -7,6 +7,20 @@
 #include <QFileInfo>
 namespace hyprcapture::ui {
 
+// Turns an expanded template into "<name>.png". Only an image or video
+// extension is replaced: in "shot 12.30.45" the dots belong to the name.
+static QString pngFileName(const QString& expanded) {
+    static const QStringList extensions{"png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "heic", "heif", "avif", "jxl", "mp4", "mkv", "webm"};
+    const QFileInfo info(expanded);
+    QString name = extensions.contains(info.suffix(), Qt::CaseInsensitive) ? info.completeBaseName() : info.fileName();
+    // A path component holds 255 bytes. The save adds a temporary-file affix
+    // and collision suffixes around this name.
+    constexpr qsizetype maxBytes = 220;
+    while (name.toUtf8().size() > maxBytes)
+        name.chop(name.size() > 1 && name.back().isLowSurrogate() ? 2 : 1);
+    return name + QStringLiteral(".png");
+}
+
 static QString uniqueOutputPath(const QDir& dir, const QString& rawFilename) {
     QFileInfo info(QFileInfo(rawFilename).fileName());
     QString   base = info.completeBaseName();
@@ -93,7 +107,7 @@ QString plannedCaptureOutputPath(const hyprcapture::CaptureDefaults& defaults, c
     if (!dir.exists())
         dir.mkpath(".");
     const auto filename = QString::fromStdString(hyprcapture::makeTimestampedFilename(defaults.filenameTemplate, windowClass.toStdString(), windowTitle.toStdString()));
-    return uniqueOutputPath(dir, QFileInfo(filename).completeBaseName() + QStringLiteral(".png"));
+    return uniqueOutputPath(dir, pngFileName(filename));
 }
 
 bool CaptureSave::save() {
