@@ -21,6 +21,7 @@ constexpr std::size_t MAX_SESSION_MONITORS = 64;
 constexpr std::size_t MAX_METADATA_STRING_BYTES = 4096;
 constexpr std::size_t MAX_PATH_BYTES = 4096;
 constexpr int         MAX_ARTIFACT_DIMENSION = 32768;
+constexpr std::int64_t MAX_SESSION_PIXELS = 192LL * 1024LL * 1024LL; // 768 MiB of RGBA, the overlay's limit
 constexpr double      MAX_LOGICAL_COORDINATE = 1'000'000.0;
 
 std::string boundedString(const std::string& value, std::size_t maxBytes) {
@@ -43,8 +44,8 @@ Json rectJson(const Rect& rect) {
     return Json{
         {"x", boundedDouble(rect.x, -MAX_LOGICAL_COORDINATE, MAX_LOGICAL_COORDINATE)},
         {"y", boundedDouble(rect.y, -MAX_LOGICAL_COORDINATE, MAX_LOGICAL_COORDINATE)},
-        {"width", boundedDouble(rect.width, 0.0, MAX_LOGICAL_COORDINATE)},
-        {"height", boundedDouble(rect.height, 0.0, MAX_LOGICAL_COORDINATE)},
+        {"width", boundedDouble(rect.width, 1.0, MAX_LOGICAL_COORDINATE)},
+        {"height", boundedDouble(rect.height, 1.0, MAX_LOGICAL_COORDINATE)},
     };
 }
 
@@ -56,15 +57,18 @@ Json pointJson(const Point& point) {
 }
 
 Json defaultsJson(const CaptureDefaults& defaults) {
+    // The decoder rejects a session with invalid OCR settings. Truncating a
+    // command or key would change its meaning, so turn OCR off instead.
+    const OcrConfig ocr = validateOcrConfig(defaults.ocr).empty() ? defaults.ocr : OcrConfig{};
     return Json{
-        {"ocrMode", defaults.ocr.mode},
-        {"ocrEngine", defaults.ocr.engine},
-        {"ocrLanguages", defaults.ocr.languages},
-        {"ocrCommand", defaults.ocr.command},
-        {"ocrOutput", defaults.ocr.output},
-        {"ocrTimeout", defaults.ocr.timeout},
-        {"ocrApiUrl", defaults.ocr.apiUrl},
-        {"ocrApiKey", defaults.ocr.apiKey},
+        {"ocrMode", ocr.mode},
+        {"ocrEngine", ocr.engine},
+        {"ocrLanguages", ocr.languages},
+        {"ocrCommand", ocr.command},
+        {"ocrOutput", ocr.output},
+        {"ocrTimeout", ocr.timeout},
+        {"ocrApiUrl", ocr.apiUrl},
+        {"ocrApiKey", ocr.apiKey},
         {"mode", toString(defaults.mode)},
         {"fullscreenScope", toString(defaults.fullscreenScope)},
         {"overlayScope", toString(defaults.overlayScope)},
@@ -273,6 +277,9 @@ bool monitorValue(const Json& obj, MonitorInfo& out) {
         !boolValue(obj, "cursorArtifactTopDown", monitor.cursorArtifactTopDown, false))
         return false;
 
+    for (const auto* path : {&monitor.artifactPath, &monitor.cursorArtifactPath})
+        if (!path->empty() && path->front() != '/')
+            return false;
     if (!monitor.artifactPath.empty() && (monitor.artifactWidth <= 0 || monitor.artifactHeight <= 0))
         return false;
     if (!monitor.cursorArtifactPath.empty() && (monitor.cursorArtifactWidth <= 0 || monitor.cursorArtifactHeight <= 0))
@@ -366,9 +373,14 @@ std::optional<CaptureSession> decodeSessionJson(const std::string& json) {
     if (monitors == root.end() || !monitors->is_array() || monitors->size() > MAX_SESSION_MONITORS)
         return std::nullopt;
 
+    std::int64_t pixels = 0;
     for (const auto& value : *monitors) {
         MonitorInfo monitor;
         if (!monitorValue(value, monitor))
+            return std::nullopt;
+        pixels += static_cast<std::int64_t>(monitor.artifactWidth) * monitor.artifactHeight +
+                  static_cast<std::int64_t>(monitor.cursorArtifactWidth) * monitor.cursorArtifactHeight;
+        if (pixels > MAX_SESSION_PIXELS)
             return std::nullopt;
         session.monitors.push_back(std::move(monitor));
     }

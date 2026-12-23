@@ -354,6 +354,33 @@ int main() {
     session.monitors.front().name = std::string("bad utf8 ") + static_cast<char>(0xff);
     require(decodeSessionJson(encodeSessionJson(session)).has_value(), "invalid utf8 metadata is replaced during encoding");
 
+    // Whatever the encoder accepts, the decoder accepts too.
+    session.monitors.front().logicalGeometry.width = 0.5;
+    session.monitors.front().logicalGeometry.height = 0;
+    session.defaults.ocr.timeout = 0;
+    session.defaults.ocr.command = std::string(70000, 'x');
+    const auto clampedSession = decodeSessionJson(encodeSessionJson(session));
+    require(clampedSession.has_value(), "encoded session always decodes");
+    require(clampedSession->defaults.ocr.mode == "off", "invalid OCR settings are encoded as OCR off");
+    session.defaults.ocr = {};
+
+    session.monitors.front().artifactPath = "relative.rgba";
+    require(!decodeSessionJson(encodeSessionJson(session)).has_value(), "relative artifact path is rejected");
+    session.monitors.front().artifactPath = "/tmp/monitor.rgba";
+    session.monitors.front().artifactWidth = 32768;
+    session.monitors.front().artifactHeight = 32768;
+    require(!decodeSessionJson(encodeSessionJson(session)).has_value(), "oversized artifact total is rejected");
+
+    require(setenv("HOME", "/home/test", 1) == 0 && setenv("XDG_CONFIG_HOME", "/nonexistent", 1) == 0, "test environment");
+    unsetenv("XDG_DATA_HOME");
+    require(expandUserPath("$XDG_DATA_HOME/shots") == "/home/test/.local/share/shots", "XDG_DATA_HOME default");
+    setenv("XDG_DATA_HOME", "/data", 1);
+    require(expandUserPath("${XDG_DATA_HOME}/shots") == "/data/shots", "XDG_DATA_HOME value");
+    setenv("XDG_DATA_HOME", "relative", 1);
+    require(expandUserPath("$XDG_DATA_HOME") == "/home/test/.local/share", "relative XDG_DATA_HOME is ignored");
+    require(expandUserPath("$XDG_DOWNLOAD_DIR/shots") == "/home/test/Downloads/shots", "XDG_DOWNLOAD_DIR default");
+    require(expandUserPath("$XDG_NO_SUCH_DIR/shots") == "$XDG_NO_SUCH_DIR/shots", "unknown variable stays literal");
+
     std::cout << "hyprcapture config tests passed\n";
     return 0;
 }

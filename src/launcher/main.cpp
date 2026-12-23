@@ -24,11 +24,11 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
-#include <fstream>
 #include <linux/memfd.h>
 #include <memory>
 #include <poll.h>
 #include <spawn.h>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/mman.h>
@@ -45,6 +45,7 @@ extern char** environ;
 namespace {
 
 constexpr int           kCaptureTimeoutMs = 5000;
+constexpr std::uint32_t kMaxFrameDimension = 32768; // same limit as the session protocol
 constexpr std::uint32_t kShmFormatArgb8888 = 0;
 constexpr std::uint32_t kShmFormatXrgb8888 = 1;
 
@@ -150,7 +151,10 @@ bool createShmBuffer(FrameState& state) {
         state.error = "unsupported wl_shm format " + std::to_string(state.format);
         return false;
     }
-    if (state.width == 0 || state.height == 0 || state.stride < state.width * 4) {
+    // wl_shm sizes are int32. The width bound also keeps width * 4 from wrapping.
+    if (state.width == 0 || state.height == 0 || state.width > kMaxFrameDimension || state.height > kMaxFrameDimension ||
+        state.stride < state.width * 4 ||
+        static_cast<std::uint64_t>(state.stride) * state.height > static_cast<std::uint64_t>(INT32_MAX)) {
         state.error = "invalid screencopy buffer geometry";
         return false;
     }
@@ -471,8 +475,12 @@ bool queryNiriOutput(NiriOutput& output, std::string& error) {
         error = "could not parse niri output JSON";
         return false;
     }
-    if (outputs.size() != 1) {
-        error = "single monitor only: niri reports " + std::to_string(outputs.size()) + " outputs";
+    // niri also lists switched-off outputs; those have no logical geometry.
+    const auto enabled = std::count_if(outputs.begin(), outputs.end(), [](const nlohmann::json& entry) {
+        return entry.is_object() && entry.contains("logical") && entry["logical"].is_object();
+    });
+    if (enabled != 1) {
+        error = "single monitor only: niri reports " + std::to_string(enabled) + " enabled outputs";
         return false;
     }
     if (!focused.contains("name") || !focused["name"].is_string() ||
@@ -491,6 +499,12 @@ bool queryNiriOutput(NiriOutput& output, std::string& error) {
         !logical.contains("scale") || !logical.contains("transform") || !logical["transform"].is_string()) {
         error = "niri logical output is missing fields";
         return false;
+    }
+    for (const char* key : {"x", "y", "width", "height", "scale"}) {
+        if (!logical[key].is_number()) {
+            error = std::string("niri logical output field ") + key + " is not a number";
+            return false;
+        }
     }
     output.x = logical["x"].get<double>();
     output.y = logical["y"].get<double>();
@@ -556,6 +570,11 @@ bool writeExclusive(const std::string& path, const void* data, std::size_t size,
             close(descriptor);
             return false;
         }
+        if (written == 0) {
+            error = "write " + path + ": no progress";
+            close(descriptor);
+            return false;
+        }
         offset += static_cast<std::size_t>(written);
     }
     if (fsync(descriptor) != 0) {
@@ -597,7 +616,8 @@ std::string defaultUiPath() {
 // summarised with one desktop notification after the UI exits. The notification
 // is deliberately delayed so it cannot appear in the frozen capture artifact.
 
-constexpr std::uintmax_t kMaxConfigBytes = 64 * 1024;
+constexpr std::size_t    kMaxConfigBytes = 64 * 1024;
+constexpr off_t          kMaxConfigLogBytes = 256 * 1024;
 constexpr std::size_t    kMaxConfigStringBytes = 4096;
 constexpr std::int64_t   kMaxThumbnailTimeoutMs = 60 * 60 * 1000;
 
@@ -646,19 +666,28 @@ bool parseConfigInteger(std::string_view value, std::int64_t& result) {
     return parsed.ec == std::errc{} && parsed.ptr == input.data() + input.size();
 }
 
+// Relative values would resolve below whatever directory the launcher was
+// started in; the XDG specification says to ignore them.
+std::string absoluteEnvironmentPath(const char* name) {
+    const std::string value = environmentValue(name);
+    return value.starts_with('/') ? value : std::string();
+}
+
 std::string homeDirectory() {
-    const char* home = std::getenv("HOME");
-    return home && *home ? std::string(home) : std::string();
+    return absoluteEnvironmentPath("HOME");
 }
 
 std::string launcherConfigPath() {
     // Test/debug override: NIRICAPTURE_CONFIG=/absolute/path/to/config.ini
-    const char* override = std::getenv("NIRICAPTURE_CONFIG");
-    if (override && *override)
-        return hyprcapture::expandUserPath(override).string();
-    const char* configHome = std::getenv("XDG_CONFIG_HOME");
-    if (configHome && *configHome)
-        return std::string(configHome) + "/niricapture/config.ini";
+    if (const std::string value = environmentValue("NIRICAPTURE_CONFIG"); !value.empty()) {
+        const auto path = hyprcapture::expandUserPath(value);
+        if (path.is_absolute())
+            return path.string();
+        std::fprintf(stderr, "niricapture-launch: NIRICAPTURE_CONFIG is not an absolute path; ignoring it\n");
+    }
+    const std::string configHome = absoluteEnvironmentPath("XDG_CONFIG_HOME");
+    if (!configHome.empty())
+        return configHome + "/niricapture/config.ini";
     const std::string home = homeDirectory();
     if (!home.empty())
         return home + "/.config/niricapture/config.ini";
@@ -666,9 +695,9 @@ std::string launcherConfigPath() {
 }
 
 std::string launcherStateLogPath() {
-    const char* stateHome = std::getenv("XDG_STATE_HOME");
-    if (stateHome && *stateHome)
-        return std::string(stateHome) + "/niricapture/launcher.log";
+    const std::string stateHome = absoluteEnvironmentPath("XDG_STATE_HOME");
+    if (!stateHome.empty())
+        return stateHome + "/niricapture/launcher.log";
     const std::string home = homeDirectory();
     if (!home.empty())
         return home + "/.local/state/niricapture/launcher.log";
@@ -742,6 +771,13 @@ bool appendConfigLog(const std::string& path, const std::vector<std::string>& wa
     if (descriptor < 0)
         return false;
     fchmod(descriptor, 0600);
+    // A config that warns on every launch must not grow the log forever.
+    struct stat info {};
+    if (fstat(descriptor, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > kMaxConfigLogBytes &&
+        ftruncate(descriptor, 0) != 0) {
+        close(descriptor);
+        return false;
+    }
     const std::string stamp = configTimestamp();
     bool success = true;
     for (const auto& warning : warnings) {
@@ -770,17 +806,22 @@ bool appendConfigLog(const std::string& path, const std::vector<std::string>& wa
 
 bool waitForNotificationProcess(pid_t pid, int timeoutMs) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    int status = 0;
+    int  status = 0;
+    bool killed = false;
     for (;;) {
-        const pid_t result = waitpid(pid, &status, WNOHANG);
+        const pid_t result = waitpid(pid, &status, killed ? 0 : WNOHANG);
         if (result == pid)
-            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-        if (result < 0)
+            return !killed && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (result < 0) {
+            if (errno == EINTR)
+                continue;
             return false;
+        }
         if (std::chrono::steady_clock::now() >= deadline) {
-            kill(pid, SIGTERM);
-            waitpid(pid, &status, 0);
-            return false;
+            // Nothing to clean up in notify-send, and it may ignore SIGTERM.
+            kill(pid, SIGKILL);
+            killed = true;
+            continue;
         }
         usleep(10 * 1000);
     }
@@ -850,27 +891,42 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
         return std::move(result);
     };
 
-    struct stat info {};
-    if (stat(result.path.c_str(), &info) != 0) {
-        if (errno == ENOENT)
-            return finish();
-        result.warnings.push_back(result.path + ": " + std::strerror(errno));
+    // Check and read the same open file, so replacing it cannot bypass the limit.
+    const int descriptor = open(result.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (descriptor < 0) {
+        if (errno != ENOENT)
+            result.warnings.push_back(result.path + ": " + std::strerror(errno) + "; using built-in defaults");
         return finish();
     }
-    if (!S_ISREG(info.st_mode)) {
+    struct stat info {};
+    if (fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close(descriptor);
         result.warnings.push_back(result.path + ": not a regular file; using built-in defaults");
         return finish();
     }
-    if (info.st_size > static_cast<off_t>(kMaxConfigBytes)) {
+    std::string content(kMaxConfigBytes + 1, '\0');
+    std::size_t contentSize = 0;
+    ssize_t     count = 0;
+    while (contentSize < content.size()) {
+        count = read(descriptor, content.data() + contentSize, content.size() - contentSize);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            break;
+        contentSize += static_cast<std::size_t>(count);
+    }
+    const int readError = count < 0 ? errno : 0;
+    close(descriptor);
+    if (readError != 0) {
+        result.warnings.push_back(result.path + ": " + std::strerror(readError) + "; using built-in defaults");
+        return finish();
+    }
+    if (contentSize > kMaxConfigBytes) {
         result.warnings.push_back(result.path + ": file is larger than 64 KiB; using built-in defaults");
         return finish();
     }
-
-    std::ifstream file(result.path, std::ios::in | std::ios::binary);
-    if (!file) {
-        result.warnings.push_back(result.path + ": cannot open file; using built-in defaults");
-        return finish();
-    }
+    content.resize(contentSize);
+    std::istringstream file(content);
 
     std::string line;
     int         lineNumber = 0;
@@ -981,6 +1037,10 @@ ConfigLoadResult loadLauncherConfig(hyprcapture::CaptureDefaults& defaults) {
                     defaults.saveDir = previous;
                 } else if (expanded.size() > kMaxConfigStringBytes) {
                     warn("save_dir is longer than 4096 bytes after expansion; keeping previous value");
+                    defaults.saveDir = previous;
+                } else if (const auto path = hyprcapture::expandUserPath(expanded).string();
+                           path.starts_with('$') || path.starts_with('~')) {
+                    warn("save_dir cannot be expanded; keeping previous value");
                     defaults.saveDir = previous;
                 } else {
                     defaults.saveDir = expanded;
@@ -1116,13 +1176,12 @@ void printUsage(const char* program) {
     std::printf("  -h, --help                  Show this help\n");
 }
 
-void cleanupSession(const std::string& root, const std::string& directory, const std::vector<std::string>& files) {
+// The per-user root above `directory` stays: another launcher may be about to
+// create its own session directory in it.
+void cleanupSession(const std::string& directory, const std::vector<std::string>& files) {
     for (const auto& file : files)
         unlink(file.c_str());
-    if (!directory.empty())
-        rmdir(directory.c_str());
-    if (!root.empty())
-        rmdir(root.c_str());
+    rmdir(directory.c_str());
 }
 
 // Signal forwarding for the UI wait (audit F03). The handler only writes the
@@ -1334,7 +1393,6 @@ int main(int argc, char** argv) {
     char* created = mkdtemp(templateBuffer.data());
     if (!created) {
         std::fprintf(stderr, "niricapture-launch: mkdtemp %s: %s\n", root.c_str(), std::strerror(errno));
-        rmdir(root.c_str());
         return 1;
     }
     const std::string directory(created);
@@ -1343,13 +1401,13 @@ int main(int argc, char** argv) {
 
     if (!writeExclusive(artifactPath, rgba.data(), rgba.size(), error)) {
         std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
-        cleanupSession(root, directory, {});
+        cleanupSession(directory, {artifactPath, sessionPath});
         return 1;
     }
     struct stat artifactInfo {};
     if (stat(artifactPath.c_str(), &artifactInfo) != 0 || static_cast<std::uint64_t>(artifactInfo.st_size) != rgba.size()) {
         std::fprintf(stderr, "niricapture-launch: artifact size check failed\n");
-        cleanupSession(root, directory, {artifactPath});
+        cleanupSession(directory, {artifactPath, sessionPath});
         return 1;
     }
 
@@ -1379,12 +1437,12 @@ int main(int argc, char** argv) {
         decoded->monitors.front().artifactWidth != static_cast<int>(artifactWidth) ||
         decoded->monitors.front().artifactHeight != static_cast<int>(artifactHeight)) {
         std::fprintf(stderr, "niricapture-launch: generated session JSON failed protocol validation\n");
-        cleanupSession(root, directory, {artifactPath});
+        cleanupSession(directory, {artifactPath, sessionPath});
         return 1;
     }
     if (!writeExclusive(sessionPath, sessionJson.data(), sessionJson.size(), error)) {
         std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
-        cleanupSession(root, directory, {artifactPath});
+        cleanupSession(directory, {artifactPath, sessionPath});
         return 1;
     }
 
@@ -1411,17 +1469,18 @@ int main(int argc, char** argv) {
     int signalPipeFds[2] {-1, -1};
     if (!installUiSignalHandlers(signalPipeFds))
         std::fprintf(stderr, "niricapture-launch: warning: could not install signal handlers; forwarding unavailable\n");
+    const pid_t launcher = getpid();
     const pid_t child = fork();
     if (child < 0) {
         std::fprintf(stderr, "niricapture-launch: could not start %s: %s\n", uiPath.c_str(), std::strerror(errno));
-        cleanupSession(root, directory, {artifactPath, sessionPath});
+        cleanupSession(directory, {artifactPath, sessionPath});
         return 1;
     }
     if (child == 0) {
         // Die with the launcher even if it is SIGKILLed (audit F03); if the
         // launcher already died between fork and prctl, exit immediately.
         prctl(PR_SET_PDEATHSIG, SIGTERM);
-        if (getppid() == 1)
+        if (getppid() != launcher) // reparented, not necessarily to pid 1
             _exit(127);
         execvp(argumentPointers[0], argumentPointers.data());
         _exit(127);
@@ -1431,7 +1490,7 @@ int main(int argc, char** argv) {
         if (options.keep) {
             std::fprintf(stderr, "niricapture-launch: keeping %s\n", directory.c_str());
         } else {
-            cleanupSession(root, directory, {artifactPath, sessionPath});
+            cleanupSession(directory, {artifactPath, sessionPath});
         }
     };
     const auto uiWaitTimeout = uiWaitTimeoutFromEnv();

@@ -26,7 +26,7 @@ std::string normalized(std::string_view value) {
 }
 
 std::filesystem::path homeConfigPath(std::string_view relativePath) {
-    if (const char* configHome = std::getenv("XDG_CONFIG_HOME"); configHome && *configHome)
+    if (const char* configHome = std::getenv("XDG_CONFIG_HOME"); configHome && *configHome == '/')
         return std::filesystem::path(configHome) / relativePath;
     if (const char* home = std::getenv("HOME"); home && *home)
         return std::filesystem::path(home) / ".config" / relativePath;
@@ -94,13 +94,30 @@ std::optional<std::filesystem::path> configuredXdgUserDir(std::string_view varia
 }
 
 std::filesystem::path fallbackXdgUserDir(std::string_view variable) {
-    const char* home = std::getenv("HOME");
-    if (!home || !*home)
-        return {};
-    if (variable == "XDG_PICTURES_DIR")
-        return std::filesystem::path(home) / "Pictures";
-    if (variable == "XDG_VIDEOS_DIR")
-        return std::filesystem::path(home) / "Videos";
+    // The base directories are environment variables; the user directories are
+    // not, so only their usual names can stand in for a missing user-dirs.dirs.
+    static constexpr struct { std::string_view variable, relative; bool environment; } defaults[] = {
+        {"XDG_CONFIG_HOME", ".config", true},
+        {"XDG_DATA_HOME", ".local/share", true},
+        {"XDG_STATE_HOME", ".local/state", true},
+        {"XDG_CACHE_HOME", ".cache", true},
+        {"XDG_DESKTOP_DIR", "Desktop", false},
+        {"XDG_DOCUMENTS_DIR", "Documents", false},
+        {"XDG_DOWNLOAD_DIR", "Downloads", false},
+        {"XDG_MUSIC_DIR", "Music", false},
+        {"XDG_PICTURES_DIR", "Pictures", false},
+        {"XDG_PUBLICSHARE_DIR", "Public", false},
+        {"XDG_TEMPLATES_DIR", "Templates", false},
+        {"XDG_VIDEOS_DIR", "Videos", false},
+    };
+    for (const auto& entry : defaults) {
+        if (entry.variable != variable)
+            continue;
+        if (const char* value = entry.environment ? std::getenv(entry.variable.data()) : nullptr; value && *value == '/')
+            return value;
+        const char* home = std::getenv("HOME");
+        return home && *home ? std::filesystem::path(home) / entry.relative : std::filesystem::path{};
+    }
     return {};
 }
 
