@@ -178,6 +178,7 @@
   <nav class="toc" aria-labelledby="toc-title">
     <h2 id="toc-title">Versions</h2>
     <ol>
+      <li><a href="#unreleased">Unreleased <span>next</span></a></li>
       <li><a href="#v0-8-0">0.8.0 <span>2026-12-21</span></a></li>
       <li><a href="#v0-7-0-v0-57-2">0.7.0 <span>2026-11-24</span></a></li>
       <li><a href="#v0-6-0-v0-57-0">0.6.0 <span>2026-11-02</span></a></li>
@@ -201,10 +202,35 @@
   <main id="changelog" tabindex="-1">
     <ol class="timeline" aria-label="Releases, newest first">
       <li>
+        <article class="entry unreleased" id="unreleased" aria-labelledby="unreleased-title">
+          <div class="entry-head">
+            <h2 id="unreleased-title"><a href="#unreleased">Unreleased</a></h2>
+            <div class="meta"><span class="badge pending">Not yet released</span><span>Since v0.8.0</span></div>
+          </div>
+          <p class="summary">Fixes from finishing the code audit, and a leak of screenshot copies.</p>
+          <h3>Fixed</h3>
+          <ul>
+            <li>Closing a thumbnail no longer leaves a copy of the screenshot in the runtime directory, where it used memory until logout.</li>
+            <li>A dot in <code>filename_template</code> no longer cuts the name: <code>shot %H.%M.%S</code> keeps its seconds. Very long names are shortened instead of failing to save.</li>
+            <li>An output that is switched off no longer counts as a second monitor, so a laptop with its lid closed can capture its external screen.</li>
+            <li>&quot;Other applications...&quot; in the thumbnail menu keeps the thumbnail until you have chosen a program, and keeps it if you cancel.</li>
+            <li>Swiping a thumbnail down to delete a file that is already gone, or that cannot be deleted, no longer leaves an invisible thumbnail on screen.</li>
+            <li>Deleting an annotation while moving it and then undoing restores its original position, and a drag no longer continues after the editor loses focus.</li>
+            <li><code>save_dir</code> accepts all standard <code>$XDG_*</code> directories. A value that cannot be expanded is reported instead of creating a folder with that literal name.</li>
+            <li>The launcher reports malformed niri or compositor data as an error instead of crashing, cleans up after a failed write, limits the size of <code>launcher.log</code>, and no longer waits for a stuck <code>notify-send</code>.</li>
+          </ul>
+          <h3>Changed</h3>
+          <ul>
+            <li>Relative values in <code>HOME</code>, <code>XDG_CONFIG_HOME</code>, <code>XDG_STATE_HOME</code> and <code>NIRICAPTURE_CONFIG</code> are ignored.</li>
+          </ul>
+          <div class="entry-foot"><a href="https://github.com/ourseraphiel/NiriCapture/compare/v0.8.0...niri-port">Compare v0.8.0…niri-port</a></div>
+        </article>
+      </li>
+      <li>
         <article class="entry" id="v0-8-0" aria-labelledby="v0-8-0-title">
           <div class="entry-head">
             <h2 id="v0-8-0-title"><a href="#v0-8-0">0.8.0</a></h2>
-            <div class="meta"><span class="badge latest">Latest</span><time datetime="2026-12-21T15:57:02Z">Dec 21, 2026</time><span class="badge">niri</span><code>v0.8.0</code></div>
+            <div class="meta"><span class="badge pending">Pre-release</span><time datetime="2026-12-21T15:57:02Z">Dec 21, 2026</time><span class="badge">niri</span><code>v0.8.0</code></div>
           </div>
           <p class="headline">NiriCapture arrives for niri with safer saves and a native launcher</p>
           <h3>New</h3>

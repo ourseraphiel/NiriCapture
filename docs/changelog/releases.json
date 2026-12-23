@@ -2,12 +2,38 @@
   "project": "NiriCapture",
   "repository": "ourseraphiel/NiriCapture",
   "site_url": "https://ourseraphiel.github.io/NiriCapture/",
+  "unreleased": {
+    "since": "v0.8.0",
+    "summary": "Fixes from finishing the code audit, and a leak of screenshot copies.",
+    "sections": [
+      {
+        "title": "Fixed",
+        "items": [
+          "Closing a thumbnail no longer leaves a copy of the screenshot in the runtime directory, where it used memory until logout.",
+          "A dot in `filename_template` no longer cuts the name: `shot %H.%M.%S` keeps its seconds. Very long names are shortened instead of failing to save.",
+          "An output that is switched off no longer counts as a second monitor, so a laptop with its lid closed can capture its external screen.",
+          "\"Other applications...\" in the thumbnail menu keeps the thumbnail until you have chosen a program, and keeps it if you cancel.",
+          "Swiping a thumbnail down to delete a file that is already gone, or that cannot be deleted, no longer leaves an invisible thumbnail on screen.",
+          "Deleting an annotation while moving it and then undoing restores its original position, and a drag no longer continues after the editor loses focus.",
+          "`save_dir` accepts all standard `$XDG_*` directories. A value that cannot be expanded is reported instead of creating a folder with that literal name.",
+          "The launcher reports malformed niri or compositor data as an error instead of crashing, cleans up after a failed write, limits the size of `launcher.log`, and no longer waits for a stuck `notify-send`."
+        ]
+      },
+      {
+        "title": "Changed",
+        "items": [
+          "Relative values in `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `NIRICAPTURE_CONFIG` are ignored."
+        ]
+      }
+    ]
+  },
   "releases": [
     {
       "tag": "v0.8.0",
       "version": "0.8.0",
       "platform": "niri",
       "published_at": "2026-12-21T15:57:02Z",
+      "prerelease": true,
       "headline": "NiriCapture arrives for niri with safer saves and a native launcher",
       "sections": [
         {

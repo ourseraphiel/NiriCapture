@@ -228,7 +228,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F06 — Screencopy geometry is validated with overflowing arithmetic and no upper bound before allocation
 
 - **Severity:** Medium
-- **Status:** Confirmed code path; exploitation requires a buggy/malicious compositor
+- **Status:** Confirmed code path; exploitation requires a buggy/malicious compositor; **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:152-179, 298-314, 1197-1206`; cf. protocol limits in `src/shared/protocol.cpp:38-40`
 - **Problem:** `state.width * 4` wraps modulo 2³² for widths ≥ 2³⁰, and there is no
   check against the protocol's own 32768-dimension limit (or `INT32_MAX`) before
@@ -242,6 +242,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Validate `width`/`height` against 32768 (and `stride*height`
   against `INT32_MAX`/a byte cap) in `createShmBuffer()` before any allocation,
   using 64-bit arithmetic.
+- **Addendum (2026-12-23):** Reproduced with a fake compositor: a wrapping width aborted the launcher with `bad_alloc`. Dimensions are now limited to 32768 and the buffer to `INT32_MAX` before any allocation. Test: `launcher-robustness`.
 
 ### F07 — UI silently falls back when the session file cannot be loaded, and deletes it anyway
 
@@ -380,7 +381,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F11 — Trusted-executable check is blind to POSIX ACLs
 
 - **Severity:** Medium
-- **Status:** Potential (requires ACLs in play)
+- **Status:** Potential (requires ACLs in play); **not a bug, 2026-12-23**
 - **Location:** `src/shared/trusted_path.cpp:50-52, 76, 100`
 - **Problem:** `parentChainTrusted()`/`trustedExecutablePath()` reject group/other-
   writable mode bits and untrusted owners, but never consult ACLs. A directory or
@@ -391,6 +392,7 @@ from the code as written) or **Potential** (requires a stated precondition).
   `acl_*`/`system.posix_acl_access` usage anywhere in `src/`.
 - **Suggested fix:** Also inspect `system.posix_acl_access` (or `getacl`) entries and
   reject write grants for anyone other than the owner/root, mirroring the mode check.
+- **Addendum (2026-12-23):** The kernel stores the ACL mask in the group mode bits. An ACL entry that effectively grants write access therefore always sets `0020`, which the mode check already rejects; without that bit the entry grants no write access. `hyprcapture-trusted-path-test` covers both cases and passed before any change.
 
 ### F12 — Child `PATH` is assembled from unvalidated `$USER`/`$HOME`-derived directories
 
@@ -413,7 +415,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F13 — Detached `wl-copy` "success" means only that spawning succeeded
 
 - **Severity:** Low
-- **Status:** Confirmed semantics
+- **Status:** Confirmed semantics; **accepted 2026-12-23**
 - **Location:** `src/ui/clipboard_utils.cpp:276-307, 643-651`
 - **Problem:** `copyFileWithWlCopyDetached()` returns `startDetached()` result; the
   digest marker is saved and, with `removeAfterCopy`, the source file is unlinked
@@ -424,11 +426,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** `const bool started = process.startDetached(); … QFile::remove(path); return started;` (`:301-305`).
 - **Suggested fix:** Acceptable as-is if documented, but consider verifying the child
   survived briefly (or not unlinking the source until the selection is confirmed).
+- **Addendum (2026-12-23):** No change. If `wl-copy` dies after starting, the clipboard keeps its old content and the digest check prevents a wrong restore. The capture itself is saved separately when saving is on.
 
 ### F14 — `notify-send` is invoked without a `--` separator
 
 - **Severity:** Low
-- **Status:** Confirmed (missing separator)
+- **Status:** Confirmed (missing separator); **fixed 2026-12-23**
 - **Location:** `src/ui/screenshot_notification.cpp:41-57, 73-84`
 - **Problem:** Title/body expanded from user templates (including window titles,
   which are application-controlled strings) are appended as positionals with no
@@ -439,11 +442,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Insert `"--"` before the title/body positionals. (Also: the
   `waitForStarted` timeout path at `:30-31` returns without the kill/wait the
   finish-timeout path performs.)
+- **Addendum (2026-12-23):** `--` now precedes title and body, and a child that misses the start timeout is killed. Test: `screenshot-notification`.
 
 ### F15 — Clipboard subprocesses: unread pipes and unchecked kill-wait
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **hardened 2026-12-23**
 - **Location:** `src/ui/clipboard_utils.cpp:178-210, 286-327`
 - **Problem:** `copyBytesWithWlCopy()`/`clearWithWlCopy()` never redirect
   stdout/stderr (contrast `:236`, which uses `nullDevice()`), so a helper flooding
@@ -454,11 +458,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   `waitForFinished(500)` after `kill()`.
 - **Suggested fix:** Redirect both streams to the null device (as elsewhere) and
   detach/log if the post-kill wait times out.
+- **Addendum (2026-12-23):** Not reproduced: `QProcess` drains the pipes while waiting, so a noisy helper costs memory but does not stall. Both streams now go to the null device anyway.
 
 ### F16 — `supervised_process`: terminate path can leak a zombie; helper is not RAII
 
 - **Severity:** Low
-- **Status:** Confirmed code behavior
+- **Status:** Confirmed code behavior; **fixed 2026-12-23**
 - **Location:** `src/shared/supervised_process.cpp:89-135`; `src/shared/supervised_process.hpp:16-20`
 - **Problem:** On the `terminate()` path, after `kill(-pid, SIGKILL)` the code does a
   single `waitpid(..., WNOHANG)` and discards the pid — a child that has not died
@@ -469,11 +474,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** single `WNOHANG` wait at `:103`; plain-field struct in the header.
 - **Suggested fix:** Loop-reap with a short deadline after SIGKILL; give the struct a
   destructor that closes the fd and best-effort reaps.
+- **Addendum (2026-12-23):** The zombie was reproduced. The killed child is now reaped for up to 500 ms. No destructor was added: the only production caller always waits. Test: `hyprcapture-supervised-process-test`.
 
 ### F17 — Annotation canvas gesture state can survive focus loss and act on hover
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/ui/annotation_editor.cpp:931-971, 977-1012, 1102-1106`
 - **Problem:** Draft/drag/resize state is cleared only by the normal release path;
   `focusOutEvent()` resets only space/pan. If a release is lost during a
@@ -484,11 +490,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   `focusOutEvent()` resets only `m_spaceDown`/`m_panning` (`:1102-1106`).
 - **Suggested fix:** Clear draft/drag/resize state in `focusOutEvent()` too, and/or
   require `event->buttons()` in the move handlers.
+- **Addendum (2026-12-23):** Reproduced. Losing focus now ends draft, move and resize gestures. Also fixed: deleting an annotation while moving it made undo restore the half-moved position. Test: `annotation-editor`.
 
 ### F18 — Live Text space/pan flags are not reset when the layer turns off
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/ui/live_text_layer.cpp:130-145, 329-352, 362-370`; `src/ui/live_text_layer.hpp:43-54`
 - **Problem:** `turnOff()` resets selection state but not `m_panning`/`m_space`, and
   there is no focus-out handler. If Space or a middle-button pan is held through
@@ -497,11 +504,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** `turnOff()` resets only `m_selecting` (`:130-131`); pan forwarding
   depends directly on the flags (`:331, 341-350`); no `focusOutEvent` override exists.
 - **Suggested fix:** Reset `m_panning`/`m_space` in `turnOff()` and on focus-out.
+- **Addendum (2026-12-23):** Reproduced. The flags are reset on turn-off and on focus loss. Test: `annotation-editor`.
 
 ### F19 — Partial artifact/session files escape cleanup after write failures
 
 - **Severity:** Low
-- **Status:** Confirmed cleanup omission; zero-length-write spin Potential
+- **Status:** Confirmed cleanup omission; zero-length-write spin Potential; **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:479-508, 1052-1059, 1169-1172, 1211-1214`
 - **Problem:** `writeExclusive()` creates the file, then may fail in `write`/`fsync`/
   `close`. Artifact-write failure cleans up with an *empty* file list, and
@@ -513,11 +521,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   `{artifactPath}` (no sessionPath) at `:1213`; no zero-write check in the write loop.
 - **Suggested fix:** Always pass both paths to cleanup on failure (unlink of a
   nonexistent file is harmless), and treat a 0-byte write as an error.
+- **Addendum (2026-12-23):** Reproduced with a file size limit. Cleanup always covers both files, and a write without progress is an error. Test: `launcher-robustness`.
 
 ### F20 — Shared runtime-root removal races concurrent runs
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:1052-1059, 1150-1164`
 - **Problem:** All runs for a UID share `$XDG_RUNTIME_DIR/hyprcapture-<uid>`;
   cleanup (and the `mkdtemp` failure path) call `rmdir(root)`. That succeeds if
@@ -529,11 +538,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   `mkdtemp` failure path (`:1162`).
 - **Suggested fix:** Simply never `rmdir` the shared root (it is per-user and
   harmless to leave), or retry `mkdtemp` once after re-ensuring the root.
+- **Addendum (2026-12-23):** The launcher no longer removes the shared per-user directory. Test: `launcher-robustness`.
 
 ### F21 — Relative `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`HOME` values are accepted for config and log paths
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:455-460, 586-613`; `src/shared/config.cpp:28-34`
 - **Problem:** `runtimeBase()` correctly rejects a non-absolute `XDG_RUNTIME_DIR`,
   but config/log paths accept relative environment values and concatenate them, so
@@ -545,11 +555,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   accept any non-empty value (`:586-608`).
 - **Suggested fix:** Require absolute paths (as `runtimeBase()` does) and ignore
   relative values with a warning.
+- **Addendum (2026-12-23):** Reproduced. Relative `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `NIRICAPTURE_CONFIG` values are ignored. Test: `launcher-robustness`.
 
 ### F22 — Unsupported `$XDG_*` variables and `~` without `HOME` remain literal relative paths
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; **fixed 2026-12-23**
 - **Location:** `src/shared/config.cpp:96-105, 265-284`; `examples/config.ini:18-20`
 - **Problem:** `expandUserPath()` expands an `$XDG_*` token only if found in
   `user-dirs.dirs` or one of two hard-coded fallbacks (`XDG_PICTURES_DIR`,
@@ -561,11 +572,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Fall back to the corresponding `XDG_*_HOME` environment values
   (with sane defaults), and warn when expansion is impossible instead of silently
   using the literal token.
+- **Addendum (2026-12-23):** Reproduced. All standard `XDG_*_HOME` and `XDG_*_DIR` names expand, and a `save_dir` that cannot be expanded is reported and the previous value kept. Tests: `launcher-robustness`, `hyprcapture-config-test`.
 
 ### F23 — Niri logical-geometry fields are consumed with unchecked `get<double>()`
 
 - **Severity:** Low
-- **Status:** Potential (valid `niri` output won't trigger it)
+- **Status:** Potential (valid `niri` output won't trigger it); **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:426-437`
 - **Problem:** Presence is checked and `transform` is type-checked, but
   `x/y/width/height/scale` are not checked with `is_number()`. A string/object/null
@@ -575,11 +587,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** `output.x = logical["x"].get<double>();` etc. at `:432-436`.
 - **Suggested fix:** Check `is_number()` for all five fields (and use non-throwing
   access), matching the existing validation style.
+- **Addendum (2026-12-23):** Reproduced as an abort. Non-numeric fields are now a normal error. Test: `launcher-robustness`.
 
 ### F24 — Protocol encoder can produce JSON its own decoder rejects
 
 - **Severity:** Low
-- **Status:** Confirmed asymmetry (launcher's own defaults avoid it)
+- **Status:** Confirmed asymmetry (launcher's own defaults avoid it); **fixed 2026-12-23**
 - **Location:** `src/shared/protocol.cpp:42-48, 58-67, 221-229`
 - **Problem:** Most fields are bounded/clamped on encode, but OCR fields are inserted
   raw: an OCR command >65536 bytes or timeout outside 1..86400 encodes fine and then
@@ -590,11 +603,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** raw `ocrCommand`/`ocrTimeout` insertion (`:63-65`) vs bounded
   parsing (`:224-226`); `boundedDouble(...,0.0,…)` (`:46-47`) vs minimum 1.0 (`:173-174`).
 - **Suggested fix:** Apply the same bounds/clamps in the encoder (or assert in debug).
+- **Addendum (2026-12-23):** Reproduced. Rectangles are clamped to the decoder minimum, and invalid OCR settings are encoded as OCR off. Test: `hyprcapture-config-test`.
 
 ### F25 — Protocol bounds each artifact individually, not the session total
 
 - **Severity:** Low
-- **Status:** Potential (defense-in-depth)
+- **Status:** Potential (defense-in-depth); **fixed 2026-12-23**
 - **Location:** `src/shared/protocol.cpp:19-23, 260-281`; `src/ui/main.cpp:432-441`
 - **Problem:** A session may declare 64 monitors × 32768×32768 artifacts = 4 GiB of
   RGBA each before the artifact file itself is considered. `artifactPath` is only
@@ -607,11 +621,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   string-only path check (`:268`).
 - **Suggested fix:** Add a total-pixel budget across monitors in the decoder and
   require absolute artifact paths.
+- **Addendum (2026-12-23):** The decoder requires absolute artifact paths and limits a session to 768 MiB of pixels, the same limit the overlay uses. Test: `hyprcapture-config-test`.
 
 ### F26 — Config size cap is racy; launcher log grows without bound
 
 - **Severity:** Low
-- **Status:** Confirmed (no log rotation); Potential (size race)
+- **Status:** Confirmed (no log rotation); Potential (size race); **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:665-706, 790-815`
 - **Problem:** The launcher `stat()`s the config and rejects >64 KiB, then reopens and
   reads with `getline()` and no cumulative recheck — replacement/growth between the
@@ -621,11 +636,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** stat-then-reopen at `:801-815`; unconditional `O_APPEND` writes at `:678-685`.
 - **Suggested fix:** Read via the already-open fd with a byte budget; truncate/rotate
   the log past a few hundred KiB.
+- **Addendum (2026-12-23):** The config is checked and read through one descriptor with a byte limit, and the log restarts once it passes 256 KiB. The log case was reproduced; the size race was not. Test: `launcher-robustness`.
 
 ### F27 — Notification-child wait mishandles `EINTR` and can hang after SIGTERM
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; **fixed 2026-12-23**
 - **Location:** `src/launcher/main.cpp:708-724`
 - **Problem:** `waitForNotificationProcess()` treats every negative `waitpid` result
   (including `EINTR`) as terminal failure and leaves the child unreaped. At the
@@ -635,11 +651,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** `if (result < 0) return false;` (`:715-716`);
   `kill(pid, SIGTERM); waitpid(pid, &status, 0);` (`:718-719`).
 - **Suggested fix:** Retry on `EINTR`; escalate to SIGKILL after a grace period.
+- **Addendum (2026-12-23):** Reproduced: a `notify-send` that ignores SIGTERM delayed exit by its full 14 s runtime. It is now killed at the 5 s deadline. Test: `launcher-robustness`.
 
 ### F28 — Watermark loading mutates a process-global limit and converts offsets unchecked
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/ui/watermark.cpp:226-242, 285, 358-373, 429-435`
 - **Problem:** (1) `loadFileWatermark()` raises/lowers the process-global
   `QImageReader::allocationLimit()` around `read()` — not thread-safe; a concurrent
@@ -654,11 +671,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   dimension/pixel limits at `:244-268`.)
 - **Suggested fix:** Decode on one thread or use a reader without global state;
   range-check offset results like width; sniff content type, not just suffix.
+- **Addendum (2026-12-23):** The process-wide allocation limit is no longer touched, offsets are clamped, and SVG is detected from the content. The disguised SVG was reproduced. Test: `hyprcapture-watermark-test`.
 
 ### F29 — Thumbnail: blocking portal call on the GUI thread; portal cancel treated as success
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; **fixed 2026-12-23**
 - **Location:** `src/ui/result_thumbnail.cpp:366-367, 494-499, 582-602`
 - **Problem:** `openWithPortal()` makes a blocking DBus call (1000 ms) on the GUI
   thread and returns true on any reply — but the portal reply only means the request
@@ -670,11 +688,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   unconditional quit at `:498`.
 - **Suggested fix:** Make the portal call asynchronous (or accept the 1 s freeze
   knowingly), and gate `qApp->quit()` on this being the last thumbnail surface.
+- **Addendum (2026-12-23):** Reproduced on a private bus. The portal call is asynchronous and the thumbnail stays until the chooser answers; cancelling keeps it. Not tried with the real chooser. Test: `thumbnail-portal`.
 
 ### F30 — Dead code, unused helpers, and deprecated API uses (build warnings)
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; **mostly fixed 2026-12-23**
 - **Location:** `src/shared/audio_timeline.hpp`, `src/shared/sdr_video.hpp`, `src/shared/rgba_transform.*`, `src/ui/main.cpp:129-140, 223`, `tests/save_action_test.cpp:229`
 - **Problem:** Several files/helpers are unreferenced by any shipped target, and a
   clean build emits 4 warnings evidencing them:
@@ -687,6 +706,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Delete the dead headers/helpers (git history is the backup), drop
   or test-only the rgba transform, and remove the deprecated calls behind their
   version guards.
+- **Addendum (2026-12-23):** The unused helpers and deprecated calls are gone and the build has no warnings. `rgba_transform` is still only used by its own test.
 
 ### F31 — Documentation describes the pre-strip project in places
 
@@ -712,7 +732,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F32 — Hard single-monitor limitation in the launcher
 
 - **Severity:** Low
-- **Status:** Confirmed
+- **Status:** Confirmed; **open by design**
 - **Location:** `src/launcher/main.cpp:411-414`
 - **Problem:** `queryNiriOutput()` rejects any session where niri reports more than
   one output ("single monitor only"). Multi-monitor niri users cannot capture at
@@ -723,11 +743,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Suggested fix:** Document the limitation prominently in the README (it currently
   only says "focused output"), or lift it by freezing each output and emitting one
   artifact per monitor.
+- **Addendum (2026-12-23):** The launcher still needs exactly one enabled output. Fixed 2026-12-23: outputs that are switched off no longer count as monitors. Real multi-monitor capture is not implemented and could not be tested here.
 
 ### F33 — Saved-filename component length is unbounded (fails with generic error)
 
 - **Severity:** Low
-- **Status:** Confirmed (missing bound); traversal itself is not exploitable
+- **Status:** Confirmed (missing bound); traversal itself is not exploitable; **fixed 2026-12-23**
 - **Location:** `src/ui/capture_output.cpp:101-102`; delegate `src/shared/config.cpp:336-361`
 - **Problem:** The expanded template output is used as a filename with no truncation
   to the 255-byte component limit. A long literal/`strftime` template yields
@@ -742,6 +763,7 @@ from the code as written) or **Potential** (requires a stated precondition).
   generic "Could not save the image…" error, nothing written, Escape exits 0.
   **Not fixed** by the F08/F09 commits (length truncation left as-is); generic
   error text also does not distinguish ENAMETOOLONG/ENOTDIR/permission causes.
+- **Addendum (2026-12-23):** Names are shortened to 220 bytes on a character boundary, which leaves room for suffixes. Also fixed: a template such as `shot %H.%M.%S` lost everything after the last dot. Test: `save-action`.
 
 ### F34 — Pre-existing test failures are environment-fragile assertions
 
@@ -764,7 +786,7 @@ from the code as written) or **Potential** (requires a stated precondition).
 ### F35 — Predictable fallback runtime directories can be squatted (local DoS)
 
 - **Severity:** Low
-- **Status:** Potential (normal logind sessions unaffected)
+- **Status:** Potential (normal logind sessions unaffected); **accepted 2026-12-23**
 - **Location:** `src/ui/clipboard_utils.cpp:93-109, 447-458`
 - **Problem:** `privateRuntimeRoot()` falls back from `XDG_RUNTIME_DIR` to `/dev/shm`
   and `QDir::tempPath()`, creating a predictable `hyprcapture-<uid>` directory.
@@ -776,11 +798,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** fallback chain at `:93-109`; existence-only check at `:101-103`.
 - **Suggested fix:** Validate `XDG_RUNTIME_DIR` ownership/mode (0700, owned by euid)
   like the launcher does; consider a randomized suffix for fallback bases.
+- **Addendum (2026-12-23):** No change. The failure is closed (no file is written to a foreign directory) and only affects sessions without `XDG_RUNTIME_DIR`. A random suffix would stop the launcher, UI and thumbnail from finding the same directory.
 
 ### F36 — PaddleX OCR request body has no input-size cap
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/shared/ocr_api.cpp:205-228, 294-302`; `src/shared/ocr_engine.cpp:244-255`
 - **Problem:** `bodyFile()` streams the entire input image into a base64 JSON file in
   the private runtime (tmpfs) directory before starting curl. Upstream validation
@@ -790,11 +813,12 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Evidence:** read-until-EOF loop at `ocr_api.cpp:214-225`; regular-file-only check at `ocr_engine.cpp:246-247`.
 - **Suggested fix:** Stat the input first and reject above the same limit used for
   clipboard images (e.g. 128 MiB), and check size again after copying.
+- **Addendum (2026-12-23):** Input above 128 MiB is rejected before the request file is created, and again if the file grows. Test: `ocr-api-cache`.
 
 ### F37 — Live Text paint/hit-test cost scales to the 65,536-run parser maximum
 
 - **Severity:** Low
-- **Status:** Potential (hostile/compromised OCR endpoint)
+- **Status:** Potential (hostile/compromised OCR endpoint); **accepted 2026-12-23**
 - **Location:** `src/ui/live_text_layer.cpp:261-301`; `src/ui/live_text_layout.cpp:183-202`
 - **Problem:** A configured OCR endpoint can return tens of thousands of tiny valid
   results within the (otherwise good) 8 MiB parser cap. Live Text then builds a
@@ -805,11 +829,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   linear `hit()` scan at `live_text_layout.cpp:186-190`.
 - **Suggested fix:** Cache the subtracted path per result set; add a spatial index
   or early-out bounding check in `hit()`.
+- **Addendum (2026-12-23):** Measured: subtracting the holes takes under 1 ms and filling takes 5 ms for 100 runs, 51 ms for 1000 and 0.8 s for 16000. Real pages stay in the first range.
 
 ### F38 — OCR CLI probe sample is reopened by pathname in an unvalidated runtime directory
 
 - **Severity:** Low
-- **Status:** Potential
+- **Status:** Potential; **fixed 2026-12-23**
 - **Location:** `src/ocr/main.cpp:65-86, 118-120`; contrast `src/shared/ocr_engine.cpp:164-181`
 - **Problem:** `Sample::create()` accepts any absolute `XDG_RUNTIME_DIR` without the
   ownership/mode validation used by the engine's `PrivateDirectory`, closes the fd,
@@ -820,11 +845,12 @@ from the code as written) or **Potential** (requires a stated precondition).
   `runOcrEngine` at `:118-120`; the engine side validates (`PrivateDirectory`, `:170-179`).
 - **Suggested fix:** Reuse the engine's `PrivateDirectory` validation in the CLI, and
   keep the sample fd open / pass by fd where possible.
+- **Addendum (2026-12-23):** The probe image is created in its own `0700` directory below a private runtime directory or `/tmp`. Checked by running the probe; there is no dedicated test.
 
 ### F39 — Filename-template and config edges are handled, but `include_cursor`/`remember_settings` are dead surface
 
 - **Severity:** Low
-- **Status:** Confirmed; `remember_settings` removed 2026-12-21, `include_cursor` still open
+- **Status:** Confirmed; `remember_settings` removed 2026-12-21, `include_cursor` still open; **`include_cursor` left as documented**
 - **Location:** `src/launcher/main.cpp:993-995, 1187-1188`; `src/shared/config.hpp:42-45`; `src/ui/main.cpp:410`
 - **Problem:** `include_cursor` and `remember_settings` remain in defaults, the config
   example, and (for remember) a working UI flag, but the launcher warns they are
@@ -840,6 +866,7 @@ from the code as written) or **Potential** (requires a stated precondition).
   carries the flag already) or remove the keys/flags and document the removal.
   Until then, the current warn-and-ignore is acceptable but should be called out in
   the README's limitations.
+- **Addendum (2026-12-23):** The README and example config list the key as unsupported, and the launcher warns about it. Adding cursor capture is a feature decision.
 
 ### F40 — Runtime warning on every launch: `QString::arg: 4 argument(s) missing in #toolbar …`
 
@@ -882,6 +909,22 @@ from the code as written) or **Potential** (requires a stated precondition).
   `QString::arg` lines after a fresh launch (marker 2026-12-14 21:59:38); toolbar
   idle/hover/pressed rendering unchanged in live screenshots
   (`~/niricapture-evidence/f40-*.png`); ctest at baseline.
+
+### F41 - Closed thumbnails leave screenshot copies in the runtime directory
+
+- **Severity:** Medium
+- **Status:** Confirmed, found in a live run and **fixed 2026-12-23**
+- **Location:** `src/ui/main.cpp`, `src/ui/result_thumbnail.cpp`
+- **Problem:** Every saved capture left its `thumbnail-preview-*.png` in `$XDG_RUNTIME_DIR/niricapture-<uid>`, and every unsaved one left the full-size `thumbnail-full-*.png`. The directory is usually a tmpfs, so the copies used memory until logout.
+- **Fix:** The preview is removed once it is loaded, and an unsaved capture when its thumbnail closes, unless the file was dragged or opened in another program. Test: `thumbnail-cleanup`.
+
+### F42 - Swipe to delete can leave an invisible thumbnail
+
+- **Severity:** Low
+- **Status:** Confirmed, reproduced and **fixed 2026-12-23**
+- **Location:** `src/ui/result_thumbnail.cpp`
+- **Problem:** When the file was already gone or could not be deleted, the image slid out but the surface stayed, with its close timer stopped.
+- **Fix:** A missing file counts as deleted, and after a failed deletion the image slides back. Test: `save-action`.
 
 ---
 

@@ -80,6 +80,7 @@ def validate(data):
         published = release.get("published_at", "")
         fail_unless(TIMESTAMP_RE.match(published), f"{where}: published_at must be UTC like 2026-01-31T12:00:00Z")
         datetime.datetime.strptime(published, "%Y-%m-%dT%H:%M:%SZ")
+        fail_unless(isinstance(release.get("prerelease", False), bool), f"{where}: prerelease must be true or false")
         fail_unless(isinstance(release.get("headline"), str) and release["headline"].strip(), f"{where}: missing headline")
         validate_sections(release.get("sections"), where)
         if previous is not None:
@@ -160,6 +161,8 @@ def render(data):
         release_repo_url = f"https://github.com/{release_repository(data, release)}"
         url = f"{release_repo_url}/releases/tag/{tag}"
         latest = '<span class="badge latest">Latest</span>' if index == 0 else ""
+        if release.get("prerelease"):
+            latest = '<span class="badge pending">Pre-release</span>'
         if "hyprland" in release:
             platform = f'<span class="badge">Hyprland {html.escape(release["hyprland"])}</span>'
         else:
@@ -236,8 +239,9 @@ def verify_github(data, source):
     for tag in sorted(set(ours) & set(published)):
         if ours[tag]["published_at"] != published[tag]["published_at"]:
             problems.append(f"{tag}: published_at {ours[tag]['published_at']} != GitHub {published[tag]['published_at']}")
-        if published[tag].get("prerelease"):
-            problems.append(f"{tag}: marked as prerelease on GitHub")
+        if ours[tag].get("prerelease", False) != published[tag].get("prerelease", False):
+            on_github = "a prerelease" if published[tag].get("prerelease") else "a full release"
+            problems.append(f"{tag}: is {on_github} on GitHub; fix \"prerelease\" in releases.json")
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:

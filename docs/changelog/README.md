@@ -27,6 +27,9 @@ NiriCapture releases use the tag `v<version>` and a `platform` field:
 }
 ```
 
+Add `"prerelease": true` while the GitHub release is marked as a prerelease, and
+remove it when that changes. `--verify-github` fails if the two disagree.
+
 Historical upstream entries keep their `hyprland` field and tag
 (`v<version>-v<hyprland>`, or the older `v<version>-<hyprland>` form). They also
 pin `"repository": "gfhdhytghd/HyprCapture"` so their release and issue links
