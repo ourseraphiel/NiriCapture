@@ -6,6 +6,9 @@
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
+#include <sys/xattr.h>
+#include <cerrno>
+#include <cstdint>
 
 namespace {
 
@@ -36,6 +39,15 @@ class TempTree {
 
 void setMode(const std::filesystem::path& path, mode_t mode) {
     require(chmod(path.c_str(), mode) == 0, "chmod succeeds");
+}
+
+// Grants user 65534 rwx, limited by the given ACL mask.
+bool setUserAcl(const std::filesystem::path& path, std::uint16_t mask) {
+    struct Entry { std::uint16_t tag, permissions; std::uint32_t id; };
+    constexpr std::uint32_t none = 0xffffffff;
+    const struct { std::uint32_t version; Entry entries[5]; } acl{
+        2, {{0x01, 7, none}, {0x02, 7, 65534}, {0x04, 5, none}, {0x10, mask, none}, {0x20, 5, none}}};
+    return setxattr(path.c_str(), "system.posix_acl_access", &acl, sizeof(acl), 0) == 0;
 }
 
 } // namespace
@@ -96,6 +108,22 @@ int main(int argc, char** argv) {
     require(!hyprcapture::security::trustedExecutablePath(link.string(), boundary),
             "symlink to a writable executable is rejected");
     setMode(executable, 0755);
+
+    // An ACL's mask is stored in the group mode bits, so the mode check already
+    // sees every effective write grant to another user or group (audit F11).
+    for (const auto& path : {bin, executable}) {
+        if (!setUserAcl(path, 7)) {
+            require(errno == ENOTSUP, "ACL can be set");
+            std::cout << "no ACL support here; ACL cases skipped\n";
+            break;
+        }
+        require(!hyprcapture::security::trustedExecutablePath(executable.string(), boundary), "ACL write grant is rejected");
+        require(setUserAcl(path, 5), "ACL mask can be restricted");
+        require(hyprcapture::security::trustedExecutablePath(executable.string(), boundary).has_value(),
+                "ACL write grant disabled by the mask is accepted");
+        require(removexattr(path.c_str(), "system.posix_acl_access") == 0, "ACL can be removed");
+        setMode(path, 0755);
+    }
 
     std::cout << "hyprcapture trusted path tests passed\n";
     return 0;

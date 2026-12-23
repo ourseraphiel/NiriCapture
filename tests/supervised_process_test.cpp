@@ -187,5 +187,13 @@ int main(int argc, char** argv) {
 
     require(sigaction(SIGCHLD, &original, nullptr) == 0, "restore signals");
     require(run({shell, "-c", "exit 23"}) == 23, "normal parent policy");
+    for (int i = 0; i < 20; ++i) {
+        require(posix_spawn_file_actions_init(&actions) == 0, "reap actions");
+        auto stuck = hyprcapture::spawnSupervisedProcess(shell, {shell, "-c", "exec sleep 30"}, environ, actions, true);
+        posix_spawn_file_actions_destroy(&actions);
+        require(stuck.spawnError == 0, "spawn child to terminate");
+        require(!hyprcapture::waitSupervisedProcess(stuck, [] { return true; }), "terminated child has no result");
+        require(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD, "terminated child is reaped");
+    }
     std::cout << "supervised process tests passed\n";
 }

@@ -98,9 +98,13 @@ std::optional<int> waitSupervisedProcess(SupervisedProcess& process, const std::
                 kill(-process.pid, SIGKILL);
                 close(process.statusFd);
                 process.statusFd = -1;
-                // Hyprland uses SA_NOCLDWAIT. Never wait on a killed child
-                // that might still be stuck in a driver or the kernel.
-                waitpid(process.pid, nullptr, WNOHANG);
+                // SIGKILL is asynchronous, so allow a moment to reap. Never
+                // wait without a bound: the child may be stuck in the kernel.
+                for (int attempt = 0; attempt < 50; ++attempt) {
+                    const auto reaped = waitpid(process.pid, nullptr, WNOHANG);
+                    if (reaped == process.pid || (reaped < 0 && errno != EINTR)) break;
+                    poll(nullptr, 0, 10);
+                }
                 process.pid = -1;
                 return std::nullopt;
             }

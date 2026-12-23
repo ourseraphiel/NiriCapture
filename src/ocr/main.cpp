@@ -63,18 +63,24 @@ std::string keyFile(const std::string& path) {
     return value;
 }
 struct Sample {
-    std::string path;
-    ~Sample() { if (!path.empty()) unlink(path.c_str()); }
+    std::string directory, path;
+    ~Sample() {
+        if (!path.empty()) unlink(path.c_str());
+        if (!directory.empty()) rmdir(directory.c_str());
+    }
     void create() {
+        // The engine reopens the image by name, so nobody else may be able to
+        // replace it: use an own 0700 directory below a private or sticky one.
         const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-        std::error_code ec;
-        const auto base = runtime && std::filesystem::path(runtime).is_absolute() ? std::filesystem::path(runtime) :
-            std::filesystem::temp_directory_path(ec);
-        if (ec || base.empty()) throw Failure(1, "could not find a probe temporary directory");
-        auto pattern = (base / "niricapture-ocr-probe-XXXXXX").string();
-        const int fd = mkstemp(pattern.data());
-        if (fd < 0) throw Failure(1, "could not create probe image");
-        path = pattern;
+        struct stat st{};
+        const bool privateRuntime = runtime && *runtime == '/' && lstat(runtime, &st) == 0 && S_ISDIR(st.st_mode) &&
+            st.st_uid == geteuid() && !(st.st_mode & 0077);
+        std::string pattern = std::string(privateRuntime ? runtime : "/tmp") + "/niricapture-ocr-probe-XXXXXX";
+        if (!mkdtemp(pattern.data())) throw Failure(1, "could not create a private probe directory");
+        directory = pattern;
+        path = directory + "/probe.png";
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) { path.clear(); throw Failure(1, "could not create probe image"); }
         std::size_t at = 0;
         while (at < OcrProbePng.size()) {
             const auto n = write(fd, OcrProbePng.data() + at, OcrProbePng.size() - at);

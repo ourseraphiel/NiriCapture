@@ -202,6 +202,8 @@ std::string redact(std::string text, const OcrConfig& config) {
     return text.substr(0, 512);
 }
 
+constexpr std::uintmax_t OcrApiMaxInputBytes = 128ull * 1024 * 1024;
+
 bool bodyFile(const std::filesystem::path& image, const std::filesystem::path& file,
               std::stop_token stop, Clock::time_point deadline, bool wordBoxes) {
     Fd input{open(image.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK)};
@@ -211,12 +213,15 @@ bool bodyFile(const std::filesystem::path& image, const std::filesystem::path& f
     std::array<unsigned char, 4 * 4096 + 1> encoded;
     // Accumulate short reads to multiples of three, except the final block.
     std::size_t used = 0;
+    std::uintmax_t total = 0;
     for (;;) {
         if (stop.stop_requested() || Clock::now() >= deadline) return false;
         const auto n = read(input.value, bytes.data() + used, bytes.size() - used);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) return false;
         used += n;
+        total += n;
+        if (total > OcrApiMaxInputBytes) return false; // grew after the size check
         if (used == bytes.size() || n == 0) {
             const auto length = EVP_EncodeBlock(encoded.data(), bytes.data(), used);
             if (!writeAll(output.value, {reinterpret_cast<char*>(encoded.data()), static_cast<std::size_t>(length)})) return false;
@@ -275,6 +280,10 @@ bool ocrApiGuessPaddlex(std::string_view url) {
 
 OcrResponse runOcrApi(const std::filesystem::path& image, const OcrConfig& config,
                       const std::filesystem::path& temporary, std::stop_token stop, const OcrApiRunner& run, const OcrApiClock& now, bool ignoreCache) {
+    // The request body is a copy in the private runtime directory, often a tmpfs.
+    std::error_code sizeError;
+    if (const auto size = std::filesystem::file_size(image, sizeError); sizeError || size > OcrApiMaxInputBytes)
+        return {{}, sizeError ? "OCR API input is not readable" : "OCR API input exceeds 128 MiB"};
     const auto deadline = Clock::now() + std::chrono::seconds(config.timeout);
     const auto hash = hashUrl(config.apiUrl);
     const auto cached = ignoreCache ? std::optional<CachedFormat>{} : cachedFormat(hash);

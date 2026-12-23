@@ -321,6 +321,20 @@ void apiParser() {
     check(!parseOcrApiJson(copy.dump()), "API polygon point limit");
     check(!parseOcrApiJson("{\"results\":[],\"extra\":" + std::string(40, '[') + "0" + std::string(40, ']') + "}"), "API nesting limit");
 }
+void apiInputLimit() {
+    Temp root;
+    Env cacheEnv("XDG_CACHE_HOME", root.path.string());
+    const auto image = root.path / "huge.png"; write(image, "x");
+    fs::resize_file(image, 128ull * 1024 * 1024 + 1); // sparse
+    auto c = config("paddleocr"); c.apiUrl = "http://limit.test/layout-parsing";
+    Temp attempt;
+    bool called = false;
+    const auto r = detail::runOcrApi(image, c, attempt.path, {}, [&](auto, int) {
+        called = true;
+        return detail::OcrProcessOutput{"{}\n500", {}};
+    });
+    check(!r && !called && r.error.find("128 MiB") != r.error.npos, "oversized OCR input is rejected before the upload");
+}
 void apiCache() {
     Temp root;
     Env cacheEnv("XDG_CACHE_HOME", root.path.string());
@@ -589,7 +603,7 @@ int live(const std::string& engine) {
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const std::string suite = argv[1];
-    if (suite == "api-cache") apiCache();
+    if (suite == "api-cache") { apiInputLimit(); apiCache(); }
     else if (suite == "api-parser") apiParser();
     else if (suite == "parser") parser();
     else if (suite == "config") configTests();
