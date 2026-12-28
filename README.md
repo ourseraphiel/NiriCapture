@@ -252,7 +252,7 @@ NiriCapture is developed with AI assistance and manually reviewed and tested by 
 
 ## Adoption and usage
 
-NiriCapture is early-stage. The repository has one public GitHub prerelease, **NiriCapture v0.8.0**, with no release assets attached. The current way to run NiriCapture is to build from source using the instructions above. No published package listings, documented downstream integrations, or public user reports were found. The project is seeking early users and feedback through [GitHub issues](https://github.com/ourseraphiel/NiriCapture/issues).
+NiriCapture is early-stage. Prereleases with a prebuilt x86_64 archive and its checksum are on the [releases page](https://github.com/ourseraphiel/NiriCapture/releases); the archive uses the system libraries listed under [Requirements](#requirements). You can also build from source using the instructions above. No published package listings, documented downstream integrations, or public user reports were found. The project is seeking early users and feedback through [GitHub issues](https://github.com/ourseraphiel/NiriCapture/issues).
 
 ## Troubleshooting
 

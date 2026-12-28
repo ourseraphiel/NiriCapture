@@ -2,7 +2,7 @@ name: Changelog site
 
 on:
   push:
-    branches: [master]
+    branches: [niri-port]
     paths:
       - "docs/**"
       - ".github/workflows/pages.yml"
