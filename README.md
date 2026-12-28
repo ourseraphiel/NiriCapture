@@ -13,7 +13,7 @@ Screenshots with quick annotation are an essential desktop utility. NiriCapture 
 - **Capture path:** `niricapture-launch` queries niri for output metadata (`niri msg --json outputs` and `focused-output`), captures the focused output with `zwlr_screencopy_manager_v1` into a `wl_shm` buffer, converts the frame to RGBA, and writes `frame.rgba` and `session.json` into an owner-only directory under `$XDG_RUNTIME_DIR/niricapture-$UID`.
 - **UI and editor:** `niricapture-ui` is a Qt 6 application using LayerShellQt. It presents the frozen frame in a layer-shell overlay, embeds the annotation editor (selection and movement, rectangles, ellipses, arrows, lines, pen, highlighter, multiline text, numbered markers, mosaic, spotlight, undo/redo, colors, widths, and light/dark themes), renders the final image, supports watermarks, and drives clipboard output, the result thumbnail, and pinned images.
 - **Output and OCR:** Saved output is always PNG. Clipboard output uses `wl-copy` when available with a Qt fallback. OCR is implemented through external programs (Tesseract, PaddleOCR CLI/HTTP API, or a custom command) from a Qt-free engine layer; `niricapture-ocr` exposes probe and API-cache commands.
-- **Reliability and safety:** Runtime files and logs are owner-only; launcher config and session JSON are validated with bounded limits; output PNGs are written atomically through a temporary file, fsynced, and published without overwriting existing files (with collision retries); the launcher forwards termination signals, sets a parent-death signal on the UI process, and bounds the UI wait to ten minutes by default (`NIRICAPTURE_UI_WAIT_TIMEOUT_MS`).
+- **Reliability and safety:** Runtime files and logs are owner-only; launcher config and session JSON are validated with bounded limits; output PNGs are written atomically through a temporary file, fsynced, and published without overwriting existing files (with collision retries); the launcher forwards termination signals, sets a parent-death signal on the UI process, and stops the UI only after it has not responded for one minute (`NIRICAPTURE_UI_WAIT_TIMEOUT_MS` overrides this).
 
 ## Features
 
@@ -28,7 +28,7 @@ Screenshots with quick annotation are an essential desktop utility. NiriCapture 
 - UI translations for English, Simplified and Traditional Chinese, Japanese, German, French, Spanish, and Korean
 - Optional launcher configuration file
 
-Current niri limitations: the launcher requires exactly one niri output; window capture, video/animation recording, HDR output, scrolling screenshots, and compositor plugin integration are not supported. Output is always PNG.
+Current niri limitations: each capture covers the focused output only, not several monitors at once; window capture, video/animation recording, HDR output, scrolling screenshots, and compositor plugin integration are not supported. Output is always PNG.
 
 ## What works and what doesn't
 
@@ -38,12 +38,13 @@ NiriCapture is early software. It has only been run on a single 1920x1080 monito
 
 **Does not work:**
 
-- More than one monitor: the launcher stops unless niri reports exactly one output.
+- One capture across several monitors: only the focused output is captured.
 - Window capture, recording, HDR, scrolling screenshots, and fusion mode. These depended on Hyprland and were removed.
 - Capturing the mouse cursor.
 
 **Not verified:**
 
+- More than one monitor on real hardware: capturing the focused one is only covered by simulated tests.
 - Fractional or other display scales, and other resolutions.
 - OCR with a real Tesseract or PaddleOCR install: the live OCR tests are skipped when the engines are not installed.
 
@@ -255,7 +256,7 @@ NiriCapture is early-stage. The repository has one public GitHub prerelease, **N
 
 ## Troubleshooting
 
-- **Nothing captured**: confirm niri supports `wlr-screencopy`, `niri msg --json outputs` reports exactly one output, and `WAYLAND_DISPLAY` points at the running niri session.
+- **Nothing captured**: confirm niri supports `wlr-screencopy`, `niri msg --json focused-output` reports an output, and `WAYLAND_DISPLAY` points at the running niri session.
 - **Clipboard does not work**: install `wl-clipboard` and make sure `wl-copy` is on `PATH`.
 - **No notifications**: install `libnotify` and check that a notification daemon is running.
 - **Config seems ignored**: look for warnings in `$XDG_STATE_HOME/niricapture/launcher.log` (or `~/.local/state/niricapture/launcher.log`); invalid values are ignored and the defaults are kept.
