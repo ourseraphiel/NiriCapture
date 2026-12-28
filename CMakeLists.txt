@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(NiriCapture VERSION "0.8.0")
+project(NiriCapture VERSION "0.8.1")
 
 # Keep archived directories world-readable/traversable regardless of umask.
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
