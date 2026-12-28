@@ -34,6 +34,7 @@
 #include <QPixmap>
 #include <QProcess>
 #include <QScreen>
+#include <QTimer>
 #include <QWidget>
 
 #include <algorithm>
@@ -202,18 +203,41 @@ class ResultThumbnailCollection {
     std::vector<std::unique_ptr<ResultThumbnail>> m_thumbnails;
 };
 
+// Pipe on which niricapture-launch listens for signs of life, or -1. Taken out
+// of the environment so that detached thumbnails and pins do not inherit it.
+int takeHeartbeatFd() {
+    bool      ok = false;
+    const int fd = qEnvironmentVariableIntValue("NIRICAPTURE_HEARTBEAT_FD", &ok);
+    qunsetenv("NIRICAPTURE_HEARTBEAT_FD");
+    struct stat info {};
+    if (!ok || fd <= STDERR_FILENO || fstat(fd, &info) != 0 || !S_ISFIFO(info.st_mode))
+        return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     // This standalone helper owns its process policy, before Qt starts threads.
     // Every temporary/thumbnail writer inherits it.
     umask(0077);
+    const int heartbeatFd = takeHeartbeatFd();
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
 
     hyprcapture::ui::traceTiming(QStringLiteral("ui.entry"));
     QApplication app(argc, argv);
     QApplication::setApplicationName("niricapture-ui");
     hyprcapture::ui::traceTiming(QStringLiteral("ui.app_ready"));
+
+    QTimer heartbeat;
+    if (heartbeatFd >= 0) {
+        // The pipe is non-blocking; a full one already says enough.
+        const auto beat = [heartbeatFd] { [[maybe_unused]] const auto written = write(heartbeatFd, "", 1); };
+        QObject::connect(&heartbeat, &QTimer::timeout, &app, beat);
+        heartbeat.start(500);
+        beat();
+    }
 
     QCommandLineParser parser;
     parser.addHelpOption();

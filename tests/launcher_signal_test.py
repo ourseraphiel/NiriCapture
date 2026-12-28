@@ -106,7 +106,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="launcher-signal-config-") as tmp:
         config = Path(tmp) / "config.ini"
         config.write_text("save = false\nclipboard = false\nshow_thumbnail = false\nscreenshot_notification = false\n")
-        env = dict(os.environ, NIRICAPTURE_CONFIG=str(config))
+        notify = Path(tmp) / "notify-send"
+        notify.write_text("#!/bin/sh\n")
+        notify.chmod(0o755)
+        env = dict(os.environ, NIRICAPTURE_CONFIG=str(config), PATH=tmp + os.pathsep + os.environ["PATH"])
         env.pop("NIRICAPTURE_UI_WAIT_TIMEOUT_MS", None)
         run_case("sigterm", launcher, env, lambda pid: os.kill(pid, signal.SIGTERM), 128 + signal.SIGTERM, "received signal", True)
         run_case("sigint", launcher, env, lambda pid: os.kill(pid, signal.SIGINT), 128 + signal.SIGINT, "received signal", True)

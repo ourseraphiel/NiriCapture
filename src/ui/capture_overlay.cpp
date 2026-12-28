@@ -2460,7 +2460,13 @@ void CaptureOverlay::showThumbnail(const QString& previewPath, const QString& ta
         return;
 
     QStringList args{"--thumbnail-window", previewPath, "--thumbnail-timeout-ms", QString::number(m_defaults.thumbnailTimeoutMs)};
-    args << "--thumbnail-monitor" << qString(m_defaults.thumbnailMonitor);
+    // The new process cannot tell where the pointer is; this one knows which
+    // screen was captured.
+    QString monitor = qString(m_defaults.thumbnailMonitor).trimmed();
+    const auto* screen = overlayScreen();
+    if (screen && !screen->name().isEmpty() && (monitor.isEmpty() || monitor.compare(QStringLiteral("active"), Qt::CaseInsensitive) == 0))
+        monitor = screen->name();
+    args << "--thumbnail-monitor" << monitor;
     for (const auto &argument : hyprcapture::thumbnailStyleArguments(m_defaults))
         args << qString(argument);
     args << "--language" << qString(m_defaults.language);

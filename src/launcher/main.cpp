@@ -31,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -475,14 +476,6 @@ bool queryNiriOutput(NiriOutput& output, std::string& error) {
         error = "could not parse niri output JSON";
         return false;
     }
-    // niri also lists switched-off outputs; those have no logical geometry.
-    const auto enabled = std::count_if(outputs.begin(), outputs.end(), [](const nlohmann::json& entry) {
-        return entry.is_object() && entry.contains("logical") && entry["logical"].is_object();
-    });
-    if (enabled != 1) {
-        error = "single monitor only: niri reports " + std::to_string(enabled) + " enabled outputs";
-        return false;
-    }
     if (!focused.contains("name") || !focused["name"].is_string() ||
         !focused.contains("logical") || !focused["logical"].is_object()) {
         error = "niri focused-output is missing name or logical geometry";
@@ -827,24 +820,17 @@ bool waitForNotificationProcess(pid_t pid, int timeoutMs) {
     }
 }
 
-void notifyConfigWarnings(const ConfigLoadResult& result) {
-    if (result.warnings.empty())
-        return;
-    const std::string logPath = launcherStateLogPath();
-    std::string body;
-    if (result.logWritten && !logPath.empty())
-        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; see " + logPath;
-    else
-        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; " + result.warnings.front();
+void sendNotification(const char* urgency, const std::string& title, std::string body) {
     if (body.size() > 512)
         body = body.substr(0, 512) + "...";
 
     std::vector<std::string> arguments {
         "notify-send",
         "--app-name=NiriCapture",
-        "--urgency=normal",
+        std::string("--urgency=") + urgency,
         "--expire-time=6000",
-        "NiriCapture config warning",
+        "--",
+        title,
         body,
     };
     std::vector<char*> pointers;
@@ -861,6 +847,33 @@ void notifyConfigWarnings(const ConfigLoadResult& result) {
     }
     if (!waitForNotificationProcess(child, 5000))
         std::fprintf(stderr, "niricapture-launch: notify-send failed or timed out\n");
+}
+
+bool g_failureNotified = false;
+
+// Reports a fatal error and returns the exit code. A keybind launch has no
+// terminal, so there the message must also reach the desktop. Call this after
+// cleaning up: notify-send may take a while.
+int fail(const std::string& message, int exitCode = 1) {
+    std::fprintf(stderr, "niricapture-launch: %s\n", message.c_str());
+    if (!isatty(STDERR_FILENO)) {
+        g_failureNotified = true;
+        sendNotification("normal", "NiriCapture failed", message);
+    }
+    return exitCode;
+}
+
+void notifyConfigWarnings(const ConfigLoadResult& result) {
+    // One notification per launch; the warnings are in the log either way.
+    if (result.warnings.empty() || g_failureNotified)
+        return;
+    const std::string logPath = launcherStateLogPath();
+    std::string body;
+    if (result.logWritten && !logPath.empty())
+        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; see " + logPath;
+    else
+        body = std::to_string(result.warnings.size()) + " warning(s) in " + result.path + "; " + result.warnings.front();
+    sendNotification("normal", "NiriCapture config warning", std::move(body));
 }
 
 class ConfigWarningNotifier {
@@ -1184,6 +1197,32 @@ void cleanupSession(const std::string& directory, const std::vector<std::string>
     rmdir(directory.c_str());
 }
 
+// Held from before the capture until the UI is gone, so that a second launch
+// neither photographs the first overlay nor stacks another one on top of it.
+// The kernel drops the lock with the process, however it dies.
+class CaptureLock {
+public:
+    explicit CaptureLock(const std::string& root) {
+        m_descriptor = open((root + "/launcher.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (m_descriptor >= 0 && flock(m_descriptor, LOCK_EX | LOCK_NB) == 0)
+            return;
+        m_busy = m_descriptor >= 0 && errno == EWOULDBLOCK;
+        if (!m_busy)
+            std::fprintf(stderr, "niricapture-launch: warning: could not lock %s: %s\n", root.c_str(), std::strerror(errno));
+    }
+    ~CaptureLock() {
+        if (m_descriptor >= 0)
+            close(m_descriptor);
+    }
+    CaptureLock(const CaptureLock&) = delete;
+    CaptureLock& operator=(const CaptureLock&) = delete;
+    bool busy() const { return m_busy; }
+
+private:
+    int  m_descriptor = -1;
+    bool m_busy = false;
+};
+
 // Signal forwarding for the UI wait (audit F03). The handler only writes the
 // signal number to a self-pipe (async-signal-safe); all kill/wait logic runs
 // in waitForUiProcess() in the main flow.
@@ -1211,15 +1250,23 @@ bool installUiSignalHandlers(int pipeFds[2]) {
     return true;
 }
 
-enum class UiWaitOutcome { Exited, Signaled, TimedOut, Error };
+enum class UiWaitOutcome { Exited, Signaled, TimedOut, Unresponsive, Error };
+
+struct UiWaitTimeouts {
+    std::chrono::milliseconds total;  // for a UI that sends no heartbeat
+    std::chrono::milliseconds silence; // since the last heartbeat
+};
 
 // Waits for the UI child, forwarding SIGTERM/SIGINT/SIGHUP received by the
-// launcher to the child and bounding the total wait. After a forwarded
-// signal or a timeout the child gets a 5 s grace period, then SIGKILL.
-UiWaitOutcome waitForUiProcess(pid_t child, int signalPipeRead, std::chrono::milliseconds timeout,
+// launcher to the child. niricapture-ui writes a heartbeat from its event loop
+// and may stay open for as long as that continues: stopping it would discard
+// the annotations. A UI without heartbeats is bounded in total. After a
+// forwarded signal or a timeout the child gets a 5 s grace period, then SIGKILL.
+UiWaitOutcome waitForUiProcess(pid_t child, int signalPipeRead, int heartbeatRead, const UiWaitTimeouts& timeouts,
                                int& status, int& receivedSignal) {
     using namespace std::chrono;
-    const auto deadline = steady_clock::now() + timeout;
+    auto deadline = steady_clock::now() + timeouts.total;
+    bool heartbeatSeen = false;
     constexpr auto kGrace = milliseconds(5000);
     enum class Phase { Waiting, Forwarded, Killed };
     Phase phase = Phase::Waiting;
@@ -1234,12 +1281,19 @@ UiWaitOutcome waitForUiProcess(pid_t child, int signalPipeRead, std::chrono::mil
             status = childStatus;
             if (phase == Phase::Waiting)
                 return UiWaitOutcome::Exited;
-            return timedOut ? UiWaitOutcome::TimedOut : UiWaitOutcome::Signaled;
+            if (timedOut)
+                return heartbeatSeen ? UiWaitOutcome::Unresponsive : UiWaitOutcome::TimedOut;
+            return UiWaitOutcome::Signaled;
         }
         if (waited < 0 && errno != EINTR)
             return UiWaitOutcome::Error;
 
         if (phase == Phase::Waiting) {
+            char beats[64];
+            while (heartbeatRead >= 0 && read(heartbeatRead, beats, sizeof(beats)) > 0) {
+                heartbeatSeen = true;
+                deadline = steady_clock::now() + timeouts.silence;
+            }
             if (signalPipeRead >= 0) {
                 pollfd descriptor {signalPipeRead, POLLIN, 0};
                 if (poll(&descriptor, 1, 0) > 0 && (descriptor.revents & POLLIN) != 0) {
@@ -1273,23 +1327,21 @@ UiWaitOutcome waitForUiProcess(pid_t child, int signalPipeRead, std::chrono::mil
     }
 }
 
-std::chrono::milliseconds uiWaitTimeoutFromEnv() {
-    // Default 10 minutes: the UI is interactive (a user may study the
-    // selection or annotate for a while), so the bound must be generous,
-    // but finite so a wedged UI cannot hold the session forever.
-    constexpr long long kDefaultMs = 10 * 60 * 1000;
+UiWaitTimeouts uiWaitTimeoutsFromEnv() {
+    // The silence bound must exceed anything that blocks the UI thread, such
+    // as clipboard helpers; the total bound must leave time for interaction.
+    constexpr UiWaitTimeouts kDefaults {std::chrono::minutes(10), std::chrono::minutes(1)};
     const char* value = std::getenv("NIRICAPTURE_UI_WAIT_TIMEOUT_MS");
     if (!value || !*value)
-        return std::chrono::milliseconds(kDefaultMs);
+        return kDefaults;
     long long parsed = 0;
     const auto* const end = value + std::strlen(value);
     const auto result = std::from_chars(value, end, parsed);
     if (result.ec != std::errc{} || result.ptr != end || parsed <= 0) {
-        std::fprintf(stderr, "niricapture-launch: NIRICAPTURE_UI_WAIT_TIMEOUT_MS=%s is not a positive integer; using %lld ms\n",
-                     value, kDefaultMs);
-        return std::chrono::milliseconds(kDefaultMs);
+        std::fprintf(stderr, "niricapture-launch: NIRICAPTURE_UI_WAIT_TIMEOUT_MS=%s is not a positive integer; ignoring it\n", value);
+        return kDefaults;
     }
-    return std::chrono::milliseconds(parsed);
+    return {std::chrono::milliseconds(parsed), std::chrono::milliseconds(parsed)};
 }
 
 } // namespace
@@ -1298,8 +1350,7 @@ int main(int argc, char** argv) {
     Options     options;
     std::string error;
     if (!parseOptions(argc, argv, options, error)) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
-        return 2;
+        return fail(error, 2);
     }
     if (options.help) {
         printUsage(argv[0]);
@@ -1315,35 +1366,42 @@ int main(int argc, char** argv) {
     } else if (options.mode == "region") {
         mode = hyprcapture::CaptureMode::Region;
     } else {
-        std::fprintf(stderr, "niricapture-launch: invalid mode %s (expected fullscreen or region)\n", options.mode.c_str());
-        return 2;
+        return fail("invalid mode " + options.mode + " (expected fullscreen or region)", 2);
+    }
+
+    const std::string base = runtimeBase();
+    if (base.empty())
+        return fail("XDG_RUNTIME_DIR is not set to an absolute path");
+    const std::string root = base + "/niricapture-" + std::to_string(geteuid());
+    if (!ensurePrivateDirectory(root, error))
+        return fail(error);
+    const CaptureLock lock(root);
+    if (lock.busy()) {
+        // The open overlay is feedback enough; a notification would only cover it.
+        std::fprintf(stderr, "niricapture-launch: another capture is already open\n");
+        return 1;
     }
 
     NiriOutput niri;
-    if (!queryNiriOutput(niri, error)) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
-        return 1;
-    }
+    if (!queryNiriOutput(niri, error))
+        return fail(error);
     std::fprintf(stderr, "niricapture-launch: focused output %s %.0fx%.0f scale %.3f transform %s\n", niri.name.c_str(),
                  niri.width, niri.height, niri.scale, niri.transformName.c_str());
 
     Globals globals;
     globals.display = wl_display_connect(nullptr);
     if (!globals.display) {
-        std::fprintf(stderr, "niricapture-launch: cannot connect to the Wayland display\n");
-        return 1;
+        return fail("cannot connect to the Wayland display");
     }
     globals.registry = wl_display_get_registry(globals.display);
     wl_registry_add_listener(globals.registry, &kRegistryListener, &globals);
     if (wl_display_roundtrip(globals.display) < 0 || wl_display_roundtrip(globals.display) < 0) {
-        std::fprintf(stderr, "niricapture-launch: Wayland registry roundtrip failed\n");
         wl_display_disconnect(globals.display);
-        return 1;
+        return fail("Wayland registry roundtrip failed");
     }
     if (!globals.shm || !globals.manager) {
-        std::fprintf(stderr, "niricapture-launch: required Wayland globals are missing (wl_shm or zwlr_screencopy_manager_v1)\n");
         wl_display_disconnect(globals.display);
-        return 1;
+        return fail("required Wayland globals are missing (wl_shm or zwlr_screencopy_manager_v1)");
     }
 
     OutputInfo* target = nullptr;
@@ -1354,18 +1412,16 @@ int main(int argc, char** argv) {
         }
     }
     if (!target || !target->proxy) {
-        std::fprintf(stderr, "niricapture-launch: no Wayland output matches niri output %s\n", niri.name.c_str());
         wl_display_disconnect(globals.display);
-        return 1;
+        return fail("no Wayland output matches niri output " + niri.name);
     }
 
     FrameState frame;
     const bool captured = captureFrame(globals, target->proxy, frame, error);
     if (!captured) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
         releaseFrame(frame);
         wl_display_disconnect(globals.display);
-        return 1;
+        return fail(error);
     }
     const bool topDown = !frame.yInvert;
     std::vector<std::uint8_t> rgba = convertToRgba(frame);
@@ -1376,39 +1432,25 @@ int main(int argc, char** argv) {
     releaseFrame(frame);
     wl_display_disconnect(globals.display);
 
-    const std::string base = runtimeBase();
-    if (base.empty()) {
-        std::fprintf(stderr, "niricapture-launch: XDG_RUNTIME_DIR is not set to an absolute path\n");
-        return 1;
-    }
-    const std::string root = base + "/niricapture-" + std::to_string(geteuid());
-    if (!ensurePrivateDirectory(root, error)) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
-        return 1;
-    }
-
     std::string templatePath = root + "/capture-XXXXXX";
     std::vector<char> templateBuffer(templatePath.begin(), templatePath.end());
     templateBuffer.push_back('\0');
     char* created = mkdtemp(templateBuffer.data());
     if (!created) {
-        std::fprintf(stderr, "niricapture-launch: mkdtemp %s: %s\n", root.c_str(), std::strerror(errno));
-        return 1;
+        return fail("mkdtemp " + root + ": " + std::strerror(errno));
     }
     const std::string directory(created);
     const std::string artifactPath = directory + "/frame.rgba";
     const std::string sessionPath = directory + "/session.json";
 
     if (!writeExclusive(artifactPath, rgba.data(), rgba.size(), error)) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
         cleanupSession(directory, {artifactPath, sessionPath});
-        return 1;
+        return fail(error);
     }
     struct stat artifactInfo {};
     if (stat(artifactPath.c_str(), &artifactInfo) != 0 || static_cast<std::uint64_t>(artifactInfo.st_size) != rgba.size()) {
-        std::fprintf(stderr, "niricapture-launch: artifact size check failed\n");
         cleanupSession(directory, {artifactPath, sessionPath});
-        return 1;
+        return fail("artifact size check failed");
     }
 
     hyprcapture::CaptureSession session;
@@ -1436,14 +1478,12 @@ int main(int argc, char** argv) {
     if (!decoded || decoded->monitors.size() != 1 || decoded->monitors.front().artifactPath != artifactPath ||
         decoded->monitors.front().artifactWidth != static_cast<int>(artifactWidth) ||
         decoded->monitors.front().artifactHeight != static_cast<int>(artifactHeight)) {
-        std::fprintf(stderr, "niricapture-launch: generated session JSON failed protocol validation\n");
         cleanupSession(directory, {artifactPath, sessionPath});
-        return 1;
+        return fail("generated session JSON failed protocol validation");
     }
     if (!writeExclusive(sessionPath, sessionJson.data(), sessionJson.size(), error)) {
-        std::fprintf(stderr, "niricapture-launch: %s\n", error.c_str());
         cleanupSession(directory, {artifactPath, sessionPath});
-        return 1;
+        return fail(error);
     }
 
     std::fprintf(stderr, "niricapture-launch: artifact %s (%llu bytes, expected %llu)\n", artifactPath.c_str(),
@@ -1469,12 +1509,17 @@ int main(int argc, char** argv) {
     int signalPipeFds[2] {-1, -1};
     if (!installUiSignalHandlers(signalPipeFds))
         std::fprintf(stderr, "niricapture-launch: warning: could not install signal handlers; forwarding unavailable\n");
+    int heartbeatFds[2] {-1, -1};
+    if (pipe2(heartbeatFds, O_CLOEXEC | O_NONBLOCK) != 0)
+        std::fprintf(stderr, "niricapture-launch: warning: no UI heartbeat: %s\n", std::strerror(errno));
+    else
+        setenv("NIRICAPTURE_HEARTBEAT_FD", std::to_string(heartbeatFds[1]).c_str(), 1);
     const pid_t launcher = getpid();
     const pid_t child = fork();
     if (child < 0) {
-        std::fprintf(stderr, "niricapture-launch: could not start %s: %s\n", uiPath.c_str(), std::strerror(errno));
+        const std::string reason = std::strerror(errno);
         cleanupSession(directory, {artifactPath, sessionPath});
-        return 1;
+        return fail("could not start " + uiPath + ": " + reason);
     }
     if (child == 0) {
         // Die with the launcher even if it is SIGKILLed (audit F03); if the
@@ -1482,10 +1527,14 @@ int main(int argc, char** argv) {
         prctl(PR_SET_PDEATHSIG, SIGTERM);
         if (getppid() != launcher) // reparented, not necessarily to pid 1
             _exit(127);
+        if (heartbeatFds[1] >= 0)
+            fcntl(heartbeatFds[1], F_SETFD, 0);
         execvp(argumentPointers[0], argumentPointers.data());
         _exit(127);
     }
 
+    if (heartbeatFds[1] >= 0)
+        close(heartbeatFds[1]);
     const auto finishSessionFiles = [&] {
         if (options.keep) {
             std::fprintf(stderr, "niricapture-launch: keeping %s\n", directory.c_str());
@@ -1493,19 +1542,21 @@ int main(int argc, char** argv) {
             cleanupSession(directory, {artifactPath, sessionPath});
         }
     };
-    const auto uiWaitTimeout = uiWaitTimeoutFromEnv();
+    const auto uiWaitTimeouts = uiWaitTimeoutsFromEnv();
     int status = 0;
     int receivedSignal = 0;
-    const UiWaitOutcome outcome = waitForUiProcess(child, signalPipeFds[0], uiWaitTimeout, status, receivedSignal);
+    const UiWaitOutcome outcome = waitForUiProcess(child, signalPipeFds[0], heartbeatFds[0], uiWaitTimeouts, status, receivedSignal);
+    const int waitError = errno;
+    if (heartbeatFds[0] >= 0)
+        close(heartbeatFds[0]);
     if (signalPipeFds[0] >= 0)
         close(signalPipeFds[0]);
     if (signalPipeFds[1] >= 0)
         close(signalPipeFds[1]);
     g_uiSignalPipeWrite = -1;
     if (outcome == UiWaitOutcome::Error) {
-        std::fprintf(stderr, "niricapture-launch: waitpid: %s\n", std::strerror(errno));
         finishSessionFiles();
-        return 1;
+        return fail(std::string("waitpid: ") + std::strerror(waitError));
     }
     if (outcome == UiWaitOutcome::Signaled) {
         std::fprintf(stderr, "niricapture-launch: received signal %d; UI terminated\n", receivedSignal);
@@ -1513,14 +1564,19 @@ int main(int argc, char** argv) {
         return 128 + receivedSignal;
     }
     if (outcome == UiWaitOutcome::TimedOut) {
-        std::fprintf(stderr, "niricapture-launch: UI did not exit within %lld ms; terminated\n",
-                     static_cast<long long>(uiWaitTimeout.count()));
         finishSessionFiles();
-        return 1;
+        return fail("UI did not exit within " + std::to_string(uiWaitTimeouts.total.count()) + " ms; terminated");
+    }
+    if (outcome == UiWaitOutcome::Unresponsive) {
+        finishSessionFiles();
+        return fail("UI stopped responding for " + std::to_string(uiWaitTimeouts.silence.count()) + " ms; terminated");
     }
     const int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    std::fprintf(stderr, "niricapture-launch: UI exited with %d\n", exitCode);
-
     finishSessionFiles();
-    return exitCode == 0 ? 0 : 1;
+    if (exitCode == 127)
+        return fail("could not run the UI " + uiPath);
+    if (exitCode != 0)
+        return fail("UI exited with " + std::to_string(exitCode));
+    std::fprintf(stderr, "niricapture-launch: UI exited with 0\n");
+    return 0;
 }

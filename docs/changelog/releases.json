@@ -9,6 +9,10 @@
       {
         "title": "Fixed",
         "items": [
+          "The editor is no longer closed after ten minutes, which discarded the annotations. The launcher now stops the overlay only when it has not responded for a minute.",
+          "Starting a second capture while one is open no longer photographs and covers the first overlay.",
+          "With several monitors the focused one is captured instead of refusing to start. Not yet tried on real multi-monitor hardware.",
+          "An error that prevents a capture is shown as a desktop notification when the launcher was not started from a terminal.",
           "Closing a thumbnail no longer leaves a copy of the screenshot in the runtime directory, where it used memory until logout.",
           "A dot in `filename_template` no longer cuts the name: `shot %H.%M.%S` keeps its seconds. Very long names are shortened instead of failing to save.",
           "An output that is switched off no longer counts as a second monitor, so a laptop with its lid closed can capture its external screen.",

@@ -744,6 +744,7 @@ from the code as written) or **Potential** (requires a stated precondition).
   only says "focused output"), or lift it by freezing each output and emitting one
   artifact per monitor.
 - **Addendum (2026-12-23):** The launcher still needs exactly one enabled output. Fixed 2026-12-23: outputs that are switched off no longer count as monitors. Real multi-monitor capture is not implemented and could not be tested here.
+- **Addendum (2026-12-28):** The restriction is lifted: the launcher captures the focused output however many are enabled, and "active" thumbnails open on the captured screen. Tests: `launcher-robustness` (two fake outputs, and the real UI on two offscreen screens). UNTESTED on real multi-monitor hardware. One capture across several outputs is still not implemented.
 
 ### F33 — Saved-filename component length is unbounded (fails with generic error)
 
@@ -925,6 +926,30 @@ from the code as written) or **Potential** (requires a stated precondition).
 - **Location:** `src/ui/result_thumbnail.cpp`
 - **Problem:** When the file was already gone or could not be deleted, the image slid out but the surface stayed, with its close timer stopped.
 - **Fix:** A missing file counts as deleted, and after a failed deletion the image slides back. Test: `save-action`.
+
+### F43 - The UI wait bound discards unsaved annotations
+
+- **Severity:** High
+- **Status:** Confirmed, reproduced and **fixed 2026-12-28**
+- **Location:** `src/launcher/main.cpp`, `src/ui/main.cpp`
+- **Problem:** The bound added for F03 counted from the launch, so the launcher killed a working editor after ten minutes.
+- **Fix:** The UI sends a heartbeat from its event loop over an inherited pipe. The launcher terminates it after one minute of silence. A UI without heartbeats (custom `--ui`) keeps the ten-minute total. Test: `launcher-robustness`.
+
+### F44 - A second launch captures the first overlay
+
+- **Severity:** Medium
+- **Status:** Confirmed, reproduced in a nested niri and **fixed 2026-12-28**
+- **Location:** `src/launcher/main.cpp`
+- **Problem:** Pressing the keybind twice froze the first overlay, toolbar included, and stacked a second one on it.
+- **Fix:** The launcher holds a `flock` on `launcher.lock` in the runtime root until the UI is gone; a second launch exits with 1. Test: `launcher-robustness`.
+
+### F45 - Fatal launcher errors are invisible from a keybind
+
+- **Severity:** Medium
+- **Status:** Confirmed and **fixed 2026-12-28**
+- **Location:** `src/launcher/main.cpp`
+- **Problem:** Errors went to stderr only, so a failing keybind appeared to do nothing.
+- **Fix:** They are also sent as a desktop notification unless stderr is a terminal. Test: `launcher-robustness`.
 
 ---
 

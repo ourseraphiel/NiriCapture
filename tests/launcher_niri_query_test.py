@@ -21,8 +21,11 @@ def main():
             niri = Path(tmp) / "niri"
             niri.write_text(script)
             niri.chmod(0o755)
+            notify = Path(tmp) / "notify-send"
+            notify.write_text("#!/bin/sh\n")
+            notify.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:/usr/bin:/bin", HOME=tmp,
-                       XDG_CONFIG_HOME=tmp, XDG_STATE_HOME=tmp)
+                       XDG_CONFIG_HOME=tmp, XDG_STATE_HOME=tmp, XDG_RUNTIME_DIR=tmp)
             start = time.monotonic()
             try:
                 result = subprocess.run([launcher], env=env, capture_output=True, text=True, timeout=20)
